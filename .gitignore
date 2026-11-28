@@ -1,0 +1,15 @@
+# Yocto artifacts never live in this repo (they go to $MIRROR_WORKDIR on the host)
+build/
+build-*/
+downloads/
+sstate-cache/
+sources/
+
+# Desktop builds of the app
+app/build/
+CMakeLists.txt.user*
+
+# Editors / OS
+.vscode/
+*.swp
+.DS_Store

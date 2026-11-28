@@ -1,0 +1,19 @@
+[Unit]
+Description=Magic Mirror UI
+Requires=weston.service
+After=weston.service network.target
+
+[Service]
+User=weston
+Group=weston
+RuntimeDirectory=magic-mirror
+Environment=XDG_RUNTIME_DIR=/run/magic-mirror
+Environment=WAYLAND_DISPLAY=/run/wayland-0
+Environment=QT_QPA_PLATFORM=wayland
+Environment=QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+ExecStart=/usr/bin/magic-mirror --config /etc/magic-mirror/config.json
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=graphical.target

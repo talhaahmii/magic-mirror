@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Vendor layers for Magic Mirror OS (Yocto scarthgap).
+  They are cloned to $MIRROR_WORKDIR/sources/<path> by scripts/fetch-layers.sh
+  and are NOT part of this repo.
+
+  Same format as Google's `repo` tool. Clone URL = <remote fetch>/<project name>.
+    revision="<branch>"                     track the branch tip
+    revision="<40-char sha>" upstream="<branch>"  pin to an exact commit
+  To pin all layers after a good build, see README "Pinning layers".
+-->
+<manifest>
+  <remote name="yocto" fetch="https://git.yoctoproject.org"/>
+  <remote name="oe"    fetch="https://git.openembedded.org"/>
+  <remote name="qt"    fetch="https://code.qt.io/yocto"/>
+
+  <default remote="yocto" revision="scarthgap" sync-j="4"/>
+
+  <project name="poky"              path="poky"/>
+  <project name="meta-openembedded" path="meta-openembedded" remote="oe"/>
+  <project name="meta-raspberrypi"  path="meta-raspberrypi"/>
+  <project name="meta-qt6.git"      path="meta-qt6"          remote="qt" revision="6.8"/>
+</manifest>

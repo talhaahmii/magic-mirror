@@ -1,0 +1,9 @@
+
+### Magic Mirror (Yocto scarthgap, Raspberry Pi 3B+)
+
+    bitbake mirror-image                   SD card image (wic.bz2)
+    bitbake magic-mirror                   just the Qt6/QML app
+    bitbake -c populate_sdk mirror-image   cross SDK for app development
+
+Flash with: $MIRROR_REPO/scripts/flash-sd.sh /dev/sdX
+

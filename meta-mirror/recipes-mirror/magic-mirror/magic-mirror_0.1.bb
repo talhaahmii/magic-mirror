@@ -1,0 +1,40 @@
+SUMMARY = "Magic Mirror Qt6/QML application"
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://LICENSE;md5=19bb6282732a52420917f42be98c9c99"
+
+# The app sources live at <repo>/app, outside the layer, so the app can also
+# be built standalone on a desktop. Any change there triggers a rebuild.
+FILESEXTRAPATHS:prepend := "${THISDIR}/../../../:${THISDIR}/files:"
+
+SRC_URI = "file://app \
+           file://magic-mirror.service \
+           file://config.json"
+
+S = "${WORKDIR}/app"
+
+inherit qt6-cmake systemd features_check
+REQUIRED_DISTRO_FEATURES = "wayland opengl"
+
+DEPENDS += "qtbase qtdeclarative qtdeclarative-native"
+
+do_install:append() {
+    install -D -m 0644 ${WORKDIR}/magic-mirror.service \
+        ${D}${systemd_system_unitdir}/magic-mirror.service
+    install -D -m 0644 ${WORKDIR}/config.json \
+        ${D}${sysconfdir}/magic-mirror/config.json
+}
+
+SYSTEMD_SERVICE:${PN} = "magic-mirror.service"
+CONFFILES:${PN} = "${sysconfdir}/magic-mirror/config.json"
+
+RDEPENDS:${PN} += " \
+    weston-init \
+    qtbase-plugins \
+    qtdeclarative-qmlplugins \
+    qtwayland \
+    qtwayland-plugins \
+    libssl \
+    ca-certificates \
+    fontconfig \
+    ttf-dejavu-sans \
+"

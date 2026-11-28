@@ -1,0 +1,4 @@
+# Everything in this repo is consumed on a Linux build host: force LF endings.
+* text=auto eol=lf
+*.png binary
+*.jpg binary

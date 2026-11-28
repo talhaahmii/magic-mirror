@@ -1,0 +1,14 @@
+{
+    "locationName": "Lahore",
+    "latitude": 31.5204,
+    "longitude": 74.3587,
+    "units": "metric",
+    "use24h": false,
+    "weatherRefreshMinutes": 15,
+    "compliments": [
+        "Looking good today!",
+        "You've got this.",
+        "Have a great day!",
+        "Stay hydrated."
+    ]
+}

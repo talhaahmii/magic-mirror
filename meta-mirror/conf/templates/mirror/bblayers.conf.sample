@@ -1,0 +1,16 @@
+POKY_BBLAYERS_CONF_VERSION = "2"
+
+BBPATH = "${TOPDIR}"
+BBFILES ?= ""
+
+# Placeholders are expanded by scripts/init-build.sh:
+#   OEROOT -> <workdir>/sources/poky, MIRRORLAYER -> this repo's meta-mirror
+BBLAYERS ?= " \
+  ##OEROOT##/meta \
+  ##OEROOT##/meta-poky \
+  ##OEROOT##/../meta-openembedded/meta-oe \
+  ##OEROOT##/../meta-openembedded/meta-python \
+  ##OEROOT##/../meta-raspberrypi \
+  ##OEROOT##/../meta-qt6 \
+  ##MIRRORLAYER## \
+  "
