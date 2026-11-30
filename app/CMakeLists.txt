@@ -13,6 +13,22 @@ qt_add_executable(magic-mirror
 
 target_include_directories(magic-mirror PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
+set(MIRROR_QML_FILES
+    qml/Main.qml
+    qml/ClockWidget.qml
+    qml/WeatherWidget.qml
+    qml/ComplimentWidget.qml
+)
+
+# Place the QML files at the module root in the resource system
+# (qrc:/qt/qml/MagicMirror/X.qml), next to the generated qmldir. Otherwise they
+# land in a qml/ subfolder, lose the implicit import of their own module, and
+# the C++ types (MirrorConfig, WeatherService) are "not a type" at runtime.
+foreach(qml_file IN LISTS MIRROR_QML_FILES)
+    get_filename_component(qml_alias "${qml_file}" NAME)
+    set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_alias}")
+endforeach()
+
 qt_add_qml_module(magic-mirror
     URI MagicMirror
     VERSION 1.0
@@ -20,10 +36,7 @@ qt_add_qml_module(magic-mirror
         src/mirrorconfig.h src/mirrorconfig.cpp
         src/weatherservice.h src/weatherservice.cpp
     QML_FILES
-        qml/Main.qml
-        qml/ClockWidget.qml
-        qml/WeatherWidget.qml
-        qml/ComplimentWidget.qml
+        ${MIRROR_QML_FILES}
 )
 
 target_link_libraries(magic-mirror PRIVATE
