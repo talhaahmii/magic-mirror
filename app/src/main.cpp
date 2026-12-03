@@ -1,12 +1,15 @@
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
 #include "mirrorconfig.h"
 #include "weatherservice.h"
+#include "voicebridge.h"
 
 int main(int argc, char *argv[])
 {
+    QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("magic-mirror"));
     app.setApplicationVersion(QStringLiteral("0.1.0"));
@@ -26,11 +29,13 @@ int main(int argc, char *argv[])
     MirrorConfig config;
     config.load(parser.value(configOpt));
     WeatherService weather(&config);
+    VoiceBridge voice;
 
     QQmlApplicationEngine engine;
     engine.setInitialProperties({
         { QStringLiteral("config"), QVariant::fromValue(&config) },
         { QStringLiteral("weather"), QVariant::fromValue(&weather) },
+        { QStringLiteral("voice"), QVariant::fromValue(&voice) },
         { QStringLiteral("fullscreen"), !parser.isSet(windowedOpt) },
     });
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,

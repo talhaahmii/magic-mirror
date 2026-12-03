@@ -4,7 +4,7 @@ project(magic-mirror VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Network Qml Quick)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Network Qml Quick WebEngineQuick)
 qt_standard_project_setup(REQUIRES 6.5)
 
 qt_add_executable(magic-mirror
@@ -18,6 +18,7 @@ set(MIRROR_QML_FILES
     qml/ClockWidget.qml
     qml/WeatherWidget.qml
     qml/ComplimentWidget.qml
+    qml/YouTubePlayer.qml
 )
 
 # Place the QML files at the module root in the resource system
@@ -35,6 +36,7 @@ qt_add_qml_module(magic-mirror
     SOURCES
         src/mirrorconfig.h src/mirrorconfig.cpp
         src/weatherservice.h src/weatherservice.cpp
+        src/voicebridge.h src/voicebridge.cpp
     QML_FILES
         ${MIRROR_QML_FILES}
 )
@@ -45,6 +47,7 @@ target_link_libraries(magic-mirror PRIVATE
     Qt6::Network
     Qt6::Qml
     Qt6::Quick
+    Qt6::WebEngineQuick
 )
 
 install(TARGETS magic-mirror

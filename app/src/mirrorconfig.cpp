@@ -35,6 +35,7 @@ bool MirrorConfig::load(const QString &path)
     m_imperial = o.value("units").toString() == QLatin1String("imperial");
     m_use24h = o.value("use24h").toBool(m_use24h);
     m_weatherRefreshMinutes = qMax(1, o.value("weatherRefreshMinutes").toInt(m_weatherRefreshMinutes));
+    m_youtubeApiKey = o.value("youtubeApiKey").toString();
 
     QStringList compliments;
     for (const QJsonValue &v : o.value("compliments").toArray()) {

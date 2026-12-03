@@ -396,6 +396,41 @@ Runtime settings live in `/etc/magic-mirror/config.json`. The default copy is at
 An existing build dir keeps its own `conf/local.conf`. Template changes only apply when you
 regenerate it with `./scripts/init-build.sh --force` (the old file is kept as `local.conf.bak`).
 
+## Voice Control
+
+Voice control is optional and uses a USB microphone plus the Pi's configured audio output. The
+pretrained local wake model is currently **Hey Jarvis**. Microphone audio is processed locally until
+the wake word is detected; the following utterance is sent to the Google Assistant Service. The SDK
+is for experimental, non-commercial devices and its feature set is limited.
+
+1. Connect the USB microphone, reboot, and check it with `arecord -l` and `aplay -l`.
+2. Run `magic-mirror-voice-setup` as root. This installs the pinned Python voice packages into
+   `/var/lib/magic-mirror/voice-venv` and needs Internet access once.
+3. In Google Cloud, enable the Google Assistant API, create a Desktop OAuth client, and register a
+device model for the project. Keep the OAuth JSON outside the repository.
+4. Generate refresh credentials on the Pi with the OAuth client file:
+
+```bash
+/var/lib/magic-mirror/voice-venv/bin/google-oauthlib-tool \
+  --scope https://www.googleapis.com/auth/assistant-sdk-prototype \
+  --save --headless --client-secrets /tmp/client_secret.json
+install -m 0600 -o weston -g weston \
+  /root/.config/google-oauthlib-tool/credentials.json \
+  /var/lib/magic-mirror/google-assistant-credentials.json
+rm -f /tmp/client_secret.json
+```
+
+5. Set `projectId` and `deviceModelId` in `/etc/magic-mirror/voice.json`. If ALSA selects the
+   wrong device, set `inputDevice` and `outputDevice` to the device names or indexes shown by ALSA.
+6. Enable YouTube playback by creating a restricted YouTube Data API v3 key and setting
+   `youtubeApiKey` in `/etc/magic-mirror/config.json`. The key is sent from the Pi to Google and
+   should have a strict quota and API restriction.
+7. Restart the services with `systemctl restart magic-mirror magic-mirror-voice`.
+
+Supported commands include `play <title> on YouTube`, `pause video`, `resume video`, `close video`,
+`show weather`, and `hide weather`. Other utterances are answered by Google Assistant. Check voice
+logs with `journalctl -u magic-mirror-voice -f`.
+
 ## App development
 
 **On a desktop with Qt ≥ 6.5** (fastest loop):

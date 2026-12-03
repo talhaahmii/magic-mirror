@@ -1,0 +1,4 @@
+google-assistant-grpc==0.3.0
+google-auth-oauthlib==1.2.1
+openwakeword==0.6.0
+sounddevice==0.5.1

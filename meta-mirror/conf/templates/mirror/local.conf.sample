@@ -19,6 +19,12 @@ SSTATE_DIR ?= "${TOPDIR}/../sstate-cache"
 # Saves a lot of disk space during image builds
 INHERIT += "rm_work"
 
+# QtWebEngine/Chromium linking can exhaust host RAM in one recipe, even with
+# only one BitBake task active.
+BB_NUMBER_THREADS = "1"
+PARALLEL_MAKE = "-j 1"
+PARALLEL_MAKE:pn-qtwebengine = "-j 1"
+
 # ---------------------------------------------------------------------------
 # Raspberry Pi (meta-raspberrypi) settings - common to Pi 3 and Pi 4
 # ---------------------------------------------------------------------------

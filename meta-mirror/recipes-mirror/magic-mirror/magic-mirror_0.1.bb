@@ -15,7 +15,7 @@ S = "${WORKDIR}/app"
 inherit qt6-cmake systemd features_check
 REQUIRED_DISTRO_FEATURES = "wayland opengl"
 
-DEPENDS += "qtbase qtdeclarative qtdeclarative-native"
+DEPENDS += "qtbase qtdeclarative qtdeclarative-native qtwebengine"
 
 do_install:append() {
     install -D -m 0644 ${WORKDIR}/magic-mirror.service \
@@ -33,6 +33,8 @@ RDEPENDS:${PN} += " \
     qtdeclarative-qmlplugins \
     qtwayland \
     qtwayland-plugins \
+    qtwebengine \
+    qtwebengine-qmlplugins \
     libssl \
     ca-certificates \
     fontconfig \

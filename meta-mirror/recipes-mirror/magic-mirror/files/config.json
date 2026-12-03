@@ -5,6 +5,7 @@
     "units": "metric",
     "use24h": false,
     "weatherRefreshMinutes": 15,
+    "youtubeApiKey": "",
     "compliments": [
         "Looking good today!",
         "You've got this.",

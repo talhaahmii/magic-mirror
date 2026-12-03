@@ -17,6 +17,7 @@ class MirrorConfig : public QObject
     Q_PROPERTY(bool use24h READ use24h CONSTANT)
     Q_PROPERTY(int weatherRefreshMinutes READ weatherRefreshMinutes CONSTANT)
     Q_PROPERTY(QStringList compliments READ compliments CONSTANT)
+    Q_PROPERTY(QString youtubeApiKey READ youtubeApiKey CONSTANT)
 
 public:
     explicit MirrorConfig(QObject *parent = nullptr);
@@ -31,6 +32,7 @@ public:
     bool use24h() const { return m_use24h; }
     int weatherRefreshMinutes() const { return m_weatherRefreshMinutes; }
     QStringList compliments() const { return m_compliments; }
+    QString youtubeApiKey() const { return m_youtubeApiKey; }
 
 private:
     QString m_locationName = QStringLiteral("Lahore");
@@ -39,5 +41,6 @@ private:
     bool m_imperial = false;
     bool m_use24h = false;
     int m_weatherRefreshMinutes = 15;
+    QString m_youtubeApiKey;
     QStringList m_compliments = { QStringLiteral("Have a great day!") };
 };
