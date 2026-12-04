@@ -1,5 +1,5 @@
 [Unit]
-Description=Magic Mirror voice assistant
+Description=Magic Mirror Gemini voice assistant
 After=network-online.target sound.target magic-mirror.service
 Wants=network-online.target
 
@@ -12,7 +12,7 @@ RuntimeDirectory=magic-mirror
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
 ConditionPathExists=/var/lib/magic-mirror/voice-venv/bin/python3
-ConditionPathExists=/var/lib/magic-mirror/google-assistant-credentials.json
+ConditionPathExists=/var/lib/magic-mirror/gemini-api-key
 Environment=LANG=C.UTF-8
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/var/lib/magic-mirror/voice-venv/bin/python3 /usr/bin/magic-mirror-voice --config /etc/magic-mirror/voice.json

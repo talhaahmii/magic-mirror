@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import asyncio
 import json
 import socket
 import sys
@@ -8,14 +9,9 @@ from pathlib import Path
 
 import numpy as np
 import sounddevice as sd
-from google.assistant.embedded.v1alpha2 import embedded_assistant_pb2 as assistant_pb2
-from google.assistant.embedded.v1alpha2 import embedded_assistant_pb2_grpc as assistant_grpc
-from google.auth.transport.grpc import secure_authorized_channel
-from google.oauth2.credentials import Credentials
+from google import genai
+from google.genai import types
 from openwakeword.model import Model
-
-ASSISTANT_ENDPOINT = "embeddedassistant.googleapis.com"
-ASSISTANT_SCOPE = "https://www.googleapis.com/auth/assistant-sdk-prototype"
 
 
 def parse_args():
@@ -75,62 +71,68 @@ def local_command(transcript):
     return None
 
 
-class Assistant:
+class GeminiConversation:
     def __init__(self, config):
-        credentials_path = Path(config["credentialsPath"])
-        if not credentials_path.is_file():
-            raise RuntimeError(f"Missing Google Assistant credentials: {credentials_path}")
-        if not config.get("projectId") or not config.get("deviceModelId"):
-            raise RuntimeError("projectId and deviceModelId are required in voice.json")
-
-        credentials = Credentials.from_authorized_user_file(
-            str(credentials_path), scopes=[ASSISTANT_SCOPE]
-        )
-        channel = secure_authorized_channel(credentials, None, ASSISTANT_ENDPOINT)
-        self.stub = assistant_grpc.EmbeddedAssistantStub(channel)
+        api_key_path = Path(config["geminiApiKeyFile"])
+        if not api_key_path.is_file():
+            raise RuntimeError(f"Missing Gemini API key file: {api_key_path}")
+        self.api_key = api_key_path.read_text(encoding="utf-8").strip()
+        if not self.api_key:
+            raise RuntimeError(f"Gemini API key file is empty: {api_key_path}")
         self.config = config
-        self.conversation_state = b""
 
-    def requests(self, audio):
-        audio_in = assistant_pb2.AudioInConfig(
-            encoding=assistant_pb2.AudioInConfig.LINEAR16,
-            sample_rate_hertz=self.config["sampleRate"],
+    async def _ask(self, audio):
+        live_config = types.LiveConnectConfig(
+            response_modalities=["AUDIO"],
+            input_audio_transcription=types.AudioTranscriptionConfig(),
+            output_audio_transcription=types.AudioTranscriptionConfig(),
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                        voice_name=self.config["geminiVoice"]
+                    )
+                )
+            ),
+            system_instruction=(
+                "You are the concise voice assistant for a smart mirror. "
+                f"Reply in {self.config['languageCode']}."
+            ),
         )
-        audio_out = assistant_pb2.AudioOutConfig(
-            encoding=assistant_pb2.AudioOutConfig.LINEAR16,
-            sample_rate_hertz=self.config["sampleRate"],
-            volume_percentage=100,
-        )
-        yield assistant_pb2.AssistRequest(
-            config=assistant_pb2.AssistConfig(
-                audio_in_config=audio_in,
-                audio_out_config=audio_out,
-                dialog_state_in=assistant_pb2.DialogStateIn(
-                    language_code=self.config["languageCode"],
-                    conversation_state=self.conversation_state,
-                    is_new_conversation=not bool(self.conversation_state),
-                ),
-                device_config=assistant_pb2.DeviceConfig(
-                    device_id=self.config["deviceId"],
-                    device_model_id=self.config["deviceModelId"],
-                ),
-                debug_config=assistant_pb2.DebugConfig(return_debug_info=False),
-            )
-        )
-        for offset in range(0, len(audio), 6400):
-            yield assistant_pb2.AssistRequest(audio_in=audio[offset:offset + 6400])
-
-    def ask(self, audio):
         response_audio = bytearray()
         transcript = ""
-        for response in self.stub.Assist(self.requests(audio), timeout=30):
-            if response.audio_out.audio_data:
-                response_audio.extend(response.audio_out.audio_data)
-            if response.dialog_state_out.conversation_state:
-                self.conversation_state = response.dialog_state_out.conversation_state
-            if response.speech_results:
-                transcript = response.speech_results[-1].transcript
+
+        async with genai.Client(api_key=self.api_key).aio as client:
+            async with client.live.connect(
+                model=self.config["geminiModel"],
+                config=live_config,
+            ) as session:
+                await session.send_realtime_input(
+                    audio=types.Blob(
+                        data=audio,
+                        mime_type=f"audio/pcm;rate={self.config['sampleRate']}",
+                    )
+                )
+                await session.send_realtime_input(audio_stream_end=True)
+
+                async for response in session.receive():
+                    server_content = response.server_content
+                    if server_content is None:
+                        continue
+                    input_transcription = server_content.input_transcription
+                    if input_transcription and input_transcription.text:
+                        transcript = input_transcription.text
+                    model_turn = server_content.model_turn
+                    if model_turn:
+                        for part in model_turn.parts:
+                            if part.inline_data and part.inline_data.data:
+                                response_audio.extend(part.inline_data.data)
+                    if server_content.turn_complete:
+                        break
+
         return transcript, bytes(response_audio)
+
+    def ask(self, audio):
+        return asyncio.run(self._ask(audio))
 
 
 def capture_audio(config, seconds):
@@ -153,7 +155,7 @@ def play_audio(config, audio):
     samples = np.frombuffer(audio, dtype=np.int16)
     sd.play(
         samples,
-        samplerate=config["sampleRate"],
+        samplerate=config["playbackSampleRate"],
         device=config.get("outputDevice"),
         blocking=True,
     )
@@ -178,8 +180,11 @@ def wait_for_wake_word(config, wake_model, bridge):
 def main():
     args = parse_args()
     config = load_config(args.config)
-    wake_model = Model(wakeword_models=[config["wakeModel"]])
-    assistant = Assistant(config)
+    wake_model = Model(
+        wakeword_models=[config["wakeModel"]],
+        inference_framework="onnx",
+    )
+    gemini = GeminiConversation(config)
     bridge = Bridge(config["socketPath"])
 
     while True:
@@ -187,7 +192,7 @@ def main():
         bridge.notify({"action": "voice.active"})
         try:
             audio = capture_audio(config, config["recordSeconds"])
-            transcript, response_audio = assistant.ask(audio)
+            transcript, response_audio = gemini.ask(audio)
             if transcript:
                 bridge.notify({"action": "voice.transcript", "text": transcript})
                 command = local_command(transcript)
@@ -195,7 +200,7 @@ def main():
                     bridge.notify(command)
             play_audio(config, response_audio)
         except Exception as error:
-            print(f"Assistant request failed: {error}", file=sys.stderr, flush=True)
+            print(f"Gemini request failed: {error}", file=sys.stderr, flush=True)
             bridge.notify({"action": "voice.error", "message": str(error)})
         finally:
             bridge.notify({"action": "voice.listening", "wakeWord": config["wakeWord"]})

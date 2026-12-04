@@ -11,9 +11,11 @@ fi
 
 mkdir -p /var/lib/magic-mirror
 python3 -m venv "$VENV"
-"$VENV/bin/pip" install --upgrade pip
 "$VENV/bin/pip" install --requirement "$REQ"
+"$VENV/bin/pip" install --no-deps openwakeword==0.6.0
+"$VENV/bin/python" -c \
+    "from openwakeword.utils import download_models; download_models(model_names=['hey_jarvis_v0.1'])"
 chown -R weston:audio /var/lib/magic-mirror
 systemctl restart magic-mirror-voice.service
 
-printf '%s\n' "Voice dependencies installed. Add Google Assistant credentials and edit /etc/magic-mirror/voice.json."
+printf '%s\n' "Voice dependencies installed. Add the Gemini API key to /var/lib/magic-mirror/gemini-api-key."
