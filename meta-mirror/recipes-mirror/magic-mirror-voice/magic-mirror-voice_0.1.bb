@@ -1,4 +1,4 @@
-SUMMARY = "Voice control service for Magic Mirror"
+SUMMARY = "Gemini voice control service for Magic Mirror"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://app/LICENSE;md5=19bb6282732a52420917f42be98c9c99"
 
