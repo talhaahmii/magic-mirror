@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 import asyncio
-from collections import deque
 import json
 import math
+import re
 import socket
 import sys
 import time
@@ -71,13 +71,24 @@ class Bridge:
                 self.connection = None
 
 
-def strip_wake_word(transcript, wake_word):
+def strip_wake_word(transcript, wake_word, aliases=None):
     text = " ".join(transcript.strip().split())
-    wake = " ".join(wake_word.lower().split())
-    if text.lower() == wake:
-        return ""
-    if text.lower().startswith(f"{wake} "):
-        return text[len(wake):].strip()
+    wake_phrases = [wake_word, *(aliases or ())]
+    for _ in range(3):
+        stripped = False
+        for phrase in wake_phrases:
+            words = re.findall(r"[\w']+", phrase.casefold())
+            if not words:
+                continue
+            pattern = r"^\s*" + r"[\W_]+".join(map(re.escape, words))
+            pattern += r"(?:[\W_]+|$)"
+            match = re.match(pattern, text, flags=re.IGNORECASE)
+            if match:
+                text = text[match.end():].strip()
+                stripped = True
+                break
+        if not stripped:
+            break
     return text
 
 
@@ -302,39 +313,47 @@ def play_audio(config, audio):
     )
 
 
-def wait_for_wake_word(config, wake_model, bridge, stream, vad):
+def wait_for_wake_word(config, wake_model, bridge, stream):
     block_size = int(config.get("audioBlockSize", 1280))
-    block_duration = block_size / config["sampleRate"]
-    pre_roll_size = max(
-        1,
-        math.ceil(float(config.get("preRollSeconds", 0.75)) / block_duration),
-    )
-    pre_roll = deque(maxlen=pre_roll_size)
+    pre_roll_seconds = max(0.0, float(config.get("preRollSeconds", 0.8)))
+    pre_roll_bytes = max(2, math.ceil(pre_roll_seconds * config["sampleRate"]) * 2)
+    pre_roll = bytearray()
     bridge.notify({"action": "voice.listening", "wakeWord": config["wakeWord"]})
 
     while True:
         audio, _ = stream.read(block_size)
-        pcm = np.asarray(audio).reshape(-1).tobytes()
-        pre_roll.append(pcm)
+        pcm = np.asarray(audio, dtype=np.int16).reshape(-1).tobytes()
+        pre_roll.extend(pcm)
+        if len(pre_roll) > pre_roll_bytes:
+            del pre_roll[:-pre_roll_bytes]
+
         scores = wake_model.predict(np.frombuffer(pcm, dtype=np.int16))
         if max(scores.values(), default=0.0) >= config["threshold"]:
             wake_model.reset()
-            return b"".join(pre_roll), vad
+            return bytes(pre_roll)
 
 
-def capture_after_wake(config, stream, pre_roll, vad):
+def capture_after_wake(config, stream, pre_roll, vad, initial_silence_seconds=None):
+    sample_rate = config["sampleRate"]
     block_size = int(config.get("audioBlockSize", 1280))
-    block_duration = block_size / config["sampleRate"]
+    max_frames = int(float(config.get("maxRecordSeconds", 15.0)) * sample_rate)
+    pre_roll = pre_roll[-max_frames * 2:]
     chunks = [pre_roll]
-    speech_detected = False
+    recorded_frames = len(pre_roll) // 2
+    speech_detected = vad.is_speech(pre_roll) if pre_roll else False
     silence_duration = 0.0
-    recorded_duration = 0.0
 
-    while recorded_duration < float(config.get("maxRecordSeconds", 15.0)):
-        audio, _ = stream.read(block_size)
-        pcm = np.asarray(audio).reshape(-1).tobytes()
+    if initial_silence_seconds is None:
+        initial_silence_seconds = float(config.get("initialSilenceSeconds", 2.5))
+
+    while recorded_frames < max_frames:
+        frames_to_read = min(block_size, max_frames - recorded_frames)
+        audio, _ = stream.read(frames_to_read)
+        pcm = np.asarray(audio, dtype=np.int16).reshape(-1).tobytes()
         chunks.append(pcm)
-        recorded_duration += block_duration
+        block_frames = len(pcm) // 2
+        recorded_frames += block_frames
+        block_duration = block_frames / sample_rate
 
         if vad.is_speech(pcm):
             speech_detected = True
@@ -343,10 +362,10 @@ def capture_after_wake(config, stream, pre_roll, vad):
             silence_duration += block_duration
             if silence_duration >= float(config.get("silenceSeconds", 0.9)):
                 break
-        elif recorded_duration >= float(config.get("initialSilenceSeconds", 2.5)):
+        elif recorded_frames / sample_rate >= initial_silence_seconds:
             break
 
-    return b"".join(chunks)
+    return b"".join(chunks), speech_detected
 
 
 def execute_mirror_function(bridge, name, arguments):
@@ -386,49 +405,88 @@ async def run(config):
         blocksize=int(config.get("audioBlockSize", 1280)),
     ) as stream:
         while True:
-            pre_roll, vad = wait_for_wake_word(
-                config, wake_model, bridge, stream, vad
-            )
-            bridge.notify({"action": "voice.active"})
-            audio = capture_after_wake(config, stream, pre_roll, vad)
+            pre_roll = wait_for_wake_word(config, wake_model, bridge, stream)
+            is_follow_up = False
 
-            local_transcript = ""
-            command = None
-            if local_recognizer.available:
-                raw_transcript = local_recognizer.recognize(audio)
-                local_transcript = strip_wake_word(raw_transcript, config["wakeWord"])
-                command = local_command(local_transcript)
-            if command:
-                bridge.notify({"action": "voice.transcript", "text": local_transcript})
-                bridge.notify(command)
-                continue
-
-            if not gemini.available:
-                bridge.notify({
-                    "action": "voice.error",
-                    "message": "Command not recognized locally and Gemini is unavailable",
-                })
-                continue
-
-            try:
-                transcript, response_audio, tool_calls_executed = await gemini.ask(
-                    audio,
-                    lambda name, arguments: execute_mirror_function(
-                        bridge, name, arguments
-                    ),
+            while True:
+                bridge.notify({"action": "voice.active"})
+                initial_silence = (
+                    float(config.get("followUpSeconds", 5.0))
+                    if is_follow_up
+                    else None
                 )
-                if transcript:
-                    bridge.notify({"action": "voice.transcript", "text": transcript})
-                    command = local_command(transcript)
-                    if command and not tool_calls_executed:
-                        bridge.notify(command)
-                play_audio(config, response_audio)
-            except Exception as error:
-                await gemini.close()
-                print(f"Gemini request failed: {error}", file=sys.stderr, flush=True)
-                bridge.notify({"action": "voice.error", "message": str(error)})
-            finally:
-                bridge.notify({"action": "voice.listening", "wakeWord": config["wakeWord"]})
+                audio, speech_detected = capture_after_wake(
+                    config,
+                    stream,
+                    pre_roll,
+                    vad,
+                    initial_silence,
+                )
+                stream.abort()
+                pre_roll = b""
+
+                if not speech_detected:
+                    if not is_follow_up:
+                        bridge.notify({
+                            "action": "voice.error",
+                            "message": "No speech detected",
+                        })
+                    break
+
+                local_transcript = ""
+                command = None
+                if local_recognizer.available:
+                    raw_transcript = local_recognizer.recognize(audio)
+                    local_transcript = strip_wake_word(
+                        raw_transcript,
+                        config["wakeWord"],
+                        config.get("wakeWordAliases", ()),
+                    )
+                    command = local_command(local_transcript)
+                if command:
+                    bridge.notify({
+                        "action": "voice.transcript",
+                        "text": local_transcript,
+                    })
+                    bridge.notify(command)
+                    break
+
+                if not gemini.available:
+                    bridge.notify({
+                        "action": "voice.error",
+                        "message": "Command not recognized locally and Gemini is unavailable",
+                    })
+                    break
+
+                try:
+                    transcript, response_audio, tool_calls_executed = await gemini.ask(
+                        audio,
+                        lambda name, arguments: execute_mirror_function(
+                            bridge, name, arguments
+                        ),
+                    )
+                    if transcript:
+                        bridge.notify({
+                            "action": "voice.transcript",
+                            "text": transcript,
+                        })
+                        command = local_command(transcript)
+                        if command and not tool_calls_executed:
+                            bridge.notify(command)
+                    play_audio(config, response_audio)
+                except Exception as error:
+                    await gemini.close()
+                    print(f"Gemini request failed: {error}", file=sys.stderr, flush=True)
+                    bridge.notify({"action": "voice.error", "message": str(error)})
+                    break
+
+                is_follow_up = True
+                if float(config.get("followUpSeconds", 5.0)) <= 0.0:
+                    break
+                stream.start()
+
+            stream.start()
+            bridge.notify({"action": "voice.listening", "wakeWord": config["wakeWord"]})
 
 
 def main():
