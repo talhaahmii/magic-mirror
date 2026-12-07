@@ -409,6 +409,8 @@ async def run(config):
             is_follow_up = False
 
             while True:
+                if not stream.active:
+                    stream.start()
                 bridge.notify({"action": "voice.active"})
                 initial_silence = (
                     float(config.get("followUpSeconds", 5.0))
@@ -483,9 +485,9 @@ async def run(config):
                 is_follow_up = True
                 if float(config.get("followUpSeconds", 5.0)) <= 0.0:
                     break
-                stream.start()
 
-            stream.start()
+            if not stream.active:
+                stream.start()
             bridge.notify({"action": "voice.listening", "wakeWord": config["wakeWord"]})
 
 
