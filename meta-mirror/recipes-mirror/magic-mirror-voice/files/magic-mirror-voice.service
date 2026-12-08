@@ -1,7 +1,6 @@
 [Unit]
 Description=Magic Mirror Gemini voice assistant
-After=network-online.target sound.target magic-mirror.service
-Wants=network-online.target
+After=sound.target magic-mirror.service
 
 [Service]
 Type=simple
@@ -11,10 +10,9 @@ SupplementaryGroups=audio
 RuntimeDirectory=magic-mirror
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
-ConditionPathExists=/var/lib/magic-mirror/voice-venv/bin/python3
 Environment=LANG=C.UTF-8
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/var/lib/magic-mirror/voice-venv/bin/python3 /usr/bin/magic-mirror-voice --config /etc/magic-mirror/voice.json
+ExecStart=/usr/bin/python3 /usr/bin/magic-mirror-voice --config /etc/magic-mirror/voice.json
 Restart=on-failure
 RestartSec=10
 

@@ -390,6 +390,11 @@ Build-time settings go in `build/conf/local.conf` (created from
 | `DEFAULT_TIMEZONE`    | e.g. `Asia/Karachi`                                             |
 | `EXTRA_IMAGE_FEATURES`| Dev conveniences (empty root password); remove for production   |
 
+The image also installs `/etc/wpa_supplicant/wpa_supplicant-wlan0.conf`. When Wi-Fi
+credentials are left blank in `local.conf`, edit only the `ssid` and `psk` values in the
+layer template at `meta-mirror/recipes-connectivity/mirror-network/files/wpa_supplicant-wlan0.conf`
+before building, then enable the image normally.
+
 Runtime settings live in `/etc/magic-mirror/config.json`. The default copy is at
 `meta-mirror/recipes-mirror/magic-mirror/files/config.json`.
 
@@ -404,10 +409,11 @@ the wake word is detected; the following utterance is sent to the Gemini Live AP
 the conversational response and is not the same service as Google Assistant on a phone.
 
 1. Connect the USB microphone, reboot, and check it with `arecord -l` and `aplay -l`.
-2. Run `magic-mirror-voice-setup` as root. Vosk, WebRTC VAD, and the English Vosk model are
-   installed by Yocto; setup installs the remaining Python voice packages into
-   `/var/lib/magic-mirror/voice-venv`, downloads the wake model, and needs Internet access once.
-3. In Google AI Studio, create a Gemini API key. Keep the key outside the repository.
+2. All Python voice packages, the OpenWakeWord wake model, and the Vosk English model are
+   installed during the image build. The Pi does not download or install voice software on boot,
+   and offline local wake-word and command recognition require no Wi-Fi.
+3. For optional conversational Gemini responses, create a Gemini API key in Google AI Studio.
+   Keep the key outside the repository; Gemini calls require Internet access when used.
 4. Copy the key to the Pi and store it as a root-readable secret:
 
 ```bash
@@ -417,7 +423,8 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
 ```
 
 5. Review `geminiModel`, `geminiVoice`, `inputDevice`, and `outputDevice` in
-   `/etc/magic-mirror/voice.json`. Device values may be ALSA device names or indexes.
+   `/etc/magic-mirror/voice.json`. The bundled local Vosk model is enabled at
+   `/usr/share/vosk/vosk-model-small-en-us-0.15`; device values may be ALSA device names or indexes.
 6. Enable YouTube playback by creating a restricted YouTube Data API v3 key and setting
    `youtubeApiKey` in `/etc/magic-mirror/config.json`. The key is sent from the Pi to Google and
    should have a strict quota and API restriction.

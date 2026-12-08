@@ -19,7 +19,7 @@
     "silenceSeconds": 0.6,
     "maxRecordSeconds": 15,
     "followUpSeconds": 3,
-    "localSttModelPath": "",
+    "localSttModelPath": "/usr/share/vosk/vosk-model-small-en-us-0.15",
     "languageCode": "en-US",
     "inputDevice": 1,
     "outputDevice": 2
