@@ -404,8 +404,9 @@ the wake word is detected; the following utterance is sent to the Gemini Live AP
 the conversational response and is not the same service as Google Assistant on a phone.
 
 1. Connect the USB microphone, reboot, and check it with `arecord -l` and `aplay -l`.
-2. Run `magic-mirror-voice-setup` as root. This installs the pinned Python voice packages into
-   `/var/lib/magic-mirror/voice-venv`, downloads the wake models, and needs Internet access once.
+2. Run `magic-mirror-voice-setup` as root. Vosk, WebRTC VAD, and the English Vosk model are
+   installed by Yocto; setup installs the remaining Python voice packages into
+   `/var/lib/magic-mirror/voice-venv`, downloads the wake model, and needs Internet access once.
 3. In Google AI Studio, create a Gemini API key. Keep the key outside the repository.
 4. Copy the key to the Pi and store it as a root-readable secret:
 
@@ -421,9 +422,20 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
    `youtubeApiKey` in `/etc/magic-mirror/config.json`. The key is sent from the Pi to Google and
    should have a strict quota and API restriction.
 7. Restart the services with `systemctl restart magic-mirror magic-mirror-voice`.
+8. Stop the voice service temporarily, then run `/usr/bin/magic-mirror-voice-test` as `weston` to
+   test microphone capture, VAD, Vosk, persistent Gemini Live turns, function calls, and the Qt
+   socket. Confirm that the weather widget disappears and returns during the test.
+
+```bash
+systemctl stop magic-mirror-voice
+sudo -u weston /usr/bin/magic-mirror-voice-test
+systemctl start magic-mirror-voice
+```
 
 Supported commands include `play <title> on YouTube`, `pause video`, `resume video`, `close video`,
-`show weather`, and `hide weather`. Other utterances are answered by Gemini. Check voice logs with
+`show weather`, and `hide weather`. These commands are handled locally when Vosk recognizes them;
+other utterances use Gemini. A successful Gemini answer opens a five-second follow-up window, so
+another utterance can continue the session without repeating the wake word. Check voice logs with
 `journalctl -u magic-mirror-voice -f`. Protect the API key; anyone with it can consume your quota.
 
 ## App development

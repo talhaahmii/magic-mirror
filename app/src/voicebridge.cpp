@@ -67,9 +67,11 @@ void VoiceBridge::processLine(const QByteArray &line)
 
     const QJsonObject message = document.object();
     const QString action = message.value(QStringLiteral("action")).toString();
-    if (action == QStringLiteral("voice.listening")) {
+    if (action == QStringLiteral("voice.ready") || action == QStringLiteral("voice.listening")) {
+        setTranscript(QString());
         setStatus(QStringLiteral("Say %1").arg(message.value(QStringLiteral("wakeWord")).toString()));
     } else if (action == QStringLiteral("voice.active")) {
+        setTranscript(QString());
         setStatus(QStringLiteral("Listening..."));
     } else if (action == QStringLiteral("voice.transcript")) {
         setTranscript(message.value(QStringLiteral("text")).toString());
