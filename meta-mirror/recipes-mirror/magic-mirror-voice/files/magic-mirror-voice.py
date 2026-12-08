@@ -15,6 +15,7 @@ import webrtcvad
 from google import genai
 from google.genai import types
 from openwakeword.model import Model
+from scipy.signal import resample_poly
 
 try:
     from vosk import KaldiRecognizer, Model as VoskModel
@@ -117,8 +118,11 @@ class LocalRecognizer:
     def __init__(self, config):
         self.model = None
         self.sample_rate = config["sampleRate"]
-        model_path = Path(config.get("localSttModelPath", ""))
-        if VoskModel is None or not model_path.is_dir():
+        model_path_text = str(config.get("localSttModelPath", "")).strip()
+        if VoskModel is None or not model_path_text:
+            return
+        model_path = Path(model_path_text)
+        if not model_path.is_dir():
             return
         self.model = VoskModel(str(model_path))
 
@@ -145,6 +149,7 @@ class GeminiConversation:
         self.client = None
         self.session_context = None
         self.session = None
+        self.connected_at = None
 
     @property
     def available(self):
@@ -204,6 +209,7 @@ class GeminiConversation:
         )
         try:
             self.session = await self.session_context.__aenter__()
+            self.connected_at = time.monotonic()
         except Exception:
             await self.close()
             raise
@@ -217,8 +223,16 @@ class GeminiConversation:
             await self.client_context.__aexit__(None, None, None)
             self.client = None
             self.client_context = None
+        self.connected_at = None
 
-    async def ask(self, audio, execute_function):
+    async def ask(self, audio, execute_function, audio_callback=None):
+        max_age = float(self.config.get("geminiSessionMaxSeconds", 480))
+        if (
+            self.session is not None
+            and self.connected_at is not None
+            and time.monotonic() - self.connected_at >= max_age
+        ):
+            await self.close()
         await self.connect()
         if self.session is None:
             raise RuntimeError("Gemini is unavailable because no API key is configured")
@@ -266,6 +280,8 @@ class GeminiConversation:
                 for part in model_turn.parts:
                     if part.inline_data and part.inline_data.data:
                         response_audio.extend(part.inline_data.data)
+                        if audio_callback is not None:
+                            audio_callback(part.inline_data.data)
             if server_content.turn_complete:
                 break
 
@@ -301,16 +317,44 @@ class VoiceActivityDetector:
         )
 
 
+def resample_audio(samples, input_sample_rate, output_sample_rate):
+    if input_sample_rate == output_sample_rate:
+        return np.asarray(samples, dtype=np.int16).reshape(-1)
+    gcd = math.gcd(input_sample_rate, output_sample_rate)
+    return np.clip(
+        resample_poly(
+            samples,
+            output_sample_rate // gcd,
+            input_sample_rate // gcd,
+        ),
+        -32768,
+        32767,
+    ).astype(np.int16)
+
+
 def play_audio(config, audio):
     if not audio:
         return
     samples = np.frombuffer(audio, dtype=np.int16)
+    playback_sample_rate = int(config["playbackSampleRate"])
+    output_sample_rate = int(config.get("outputSampleRate", playback_sample_rate))
+    samples = resample_audio(samples, playback_sample_rate, output_sample_rate)
     sd.play(
         samples,
-        samplerate=config["playbackSampleRate"],
+        samplerate=output_sample_rate,
         device=config.get("outputDevice"),
         blocking=True,
     )
+
+
+def read_audio_block(config, stream, frames):
+    input_sample_rate = int(config.get("inputSampleRate", config["sampleRate"]))
+    output_sample_rate = int(config["sampleRate"])
+    input_frames = math.ceil(frames * input_sample_rate / output_sample_rate)
+    audio, _ = stream.read(input_frames)
+    samples = np.asarray(audio, dtype=np.int16).reshape(-1)
+    samples = resample_audio(samples, input_sample_rate, output_sample_rate)
+    return samples[:frames].tobytes()
 
 
 def wait_for_wake_word(config, wake_model, bridge, stream):
@@ -318,11 +362,15 @@ def wait_for_wake_word(config, wake_model, bridge, stream):
     pre_roll_seconds = max(0.0, float(config.get("preRollSeconds", 0.8)))
     pre_roll_bytes = max(2, math.ceil(pre_roll_seconds * config["sampleRate"]) * 2)
     pre_roll = bytearray()
-    bridge.notify({"action": "voice.listening", "wakeWord": config["wakeWord"]})
+    listening_message = {"action": "voice.listening", "wakeWord": config["wakeWord"]}
+    next_status = 0.0
 
     while True:
-        audio, _ = stream.read(block_size)
-        pcm = np.asarray(audio, dtype=np.int16).reshape(-1).tobytes()
+        now = time.monotonic()
+        if now >= next_status:
+            bridge.notify(listening_message)
+            next_status = now + 1.0
+        pcm = read_audio_block(config, stream, block_size)
         pre_roll.extend(pcm)
         if len(pre_roll) > pre_roll_bytes:
             del pre_roll[:-pre_roll_bytes]
@@ -340,7 +388,8 @@ def capture_after_wake(config, stream, pre_roll, vad, initial_silence_seconds=No
     pre_roll = pre_roll[-max_frames * 2:]
     chunks = [pre_roll]
     recorded_frames = len(pre_roll) // 2
-    speech_detected = vad.is_speech(pre_roll) if pre_roll else False
+    capture_start_frames = recorded_frames
+    speech_detected = False
     silence_duration = 0.0
 
     if initial_silence_seconds is None:
@@ -348,8 +397,7 @@ def capture_after_wake(config, stream, pre_roll, vad, initial_silence_seconds=No
 
     while recorded_frames < max_frames:
         frames_to_read = min(block_size, max_frames - recorded_frames)
-        audio, _ = stream.read(frames_to_read)
-        pcm = np.asarray(audio, dtype=np.int16).reshape(-1).tobytes()
+        pcm = read_audio_block(config, stream, frames_to_read)
         chunks.append(pcm)
         block_frames = len(pcm) // 2
         recorded_frames += block_frames
@@ -362,7 +410,7 @@ def capture_after_wake(config, stream, pre_roll, vad, initial_silence_seconds=No
             silence_duration += block_duration
             if silence_duration >= float(config.get("silenceSeconds", 0.9)):
                 break
-        elif recorded_frames / sample_rate >= initial_silence_seconds:
+        elif (recorded_frames - capture_start_frames) / sample_rate >= initial_silence_seconds:
             break
 
     return b"".join(chunks), speech_detected
@@ -397,12 +445,24 @@ async def run(config):
     if not local_recognizer.available and not gemini.available:
         raise RuntimeError("Neither a local speech model nor a Gemini API key is available")
 
+    if gemini.available:
+        try:
+            await gemini.connect()
+        except Exception as error:
+            print(f"Gemini preconnect failed: {error}", file=sys.stderr, flush=True)
+            await gemini.close()
+
+    sample_rate = int(config["sampleRate"])
+    input_sample_rate = int(config.get("inputSampleRate", sample_rate))
+    input_block_size = math.ceil(
+        int(config.get("audioBlockSize", 1280)) * input_sample_rate / sample_rate
+    )
     with sd.InputStream(
-        samplerate=config["sampleRate"],
+        samplerate=input_sample_rate,
         channels=1,
         dtype="int16",
         device=config.get("inputDevice"),
-        blocksize=int(config.get("audioBlockSize", 1280)),
+        blocksize=input_block_size,
     ) as stream:
         while True:
             pre_roll = wait_for_wake_word(config, wake_model, bridge, stream)
@@ -461,12 +521,31 @@ async def run(config):
                     break
 
                 try:
-                    transcript, response_audio, tool_calls_executed = await gemini.ask(
-                        audio,
-                        lambda name, arguments: execute_mirror_function(
-                            bridge, name, arguments
-                        ),
-                    )
+                    with sd.OutputStream(
+                        samplerate=int(config.get("outputSampleRate", config["playbackSampleRate"])),
+                        channels=1,
+                        dtype="int16",
+                        device=config.get("outputDevice"),
+                    ) as output_stream:
+                        def stream_response_audio(chunk):
+                            samples = np.frombuffer(chunk, dtype=np.int16)
+                            output_sample_rate = int(
+                                config.get("outputSampleRate", config["playbackSampleRate"])
+                            )
+                            samples = resample_audio(
+                                samples,
+                                int(config["playbackSampleRate"]),
+                                output_sample_rate,
+                            )
+                            output_stream.write(samples)
+
+                        transcript, _, tool_calls_executed = await gemini.ask(
+                            audio,
+                            lambda name, arguments: execute_mirror_function(
+                                bridge, name, arguments
+                            ),
+                            stream_response_audio,
+                        )
                     if transcript:
                         bridge.notify({
                             "action": "voice.transcript",
@@ -475,7 +554,6 @@ async def run(config):
                         command = local_command(transcript)
                         if command and not tool_calls_executed:
                             bridge.notify(command)
-                    play_audio(config, response_audio)
                 except Exception as error:
                     await gemini.close()
                     print(f"Gemini request failed: {error}", file=sys.stderr, flush=True)
@@ -488,7 +566,14 @@ async def run(config):
 
             if not stream.active:
                 stream.start()
-            bridge.notify({"action": "voice.listening", "wakeWord": config["wakeWord"]})
+            if gemini.available:
+                await gemini.close()
+                try:
+                    await gemini.connect()
+                except Exception as error:
+                    print(f"Gemini reconnect failed: {error}", file=sys.stderr, flush=True)
+                    await gemini.close()
+            bridge.notify({"action": "voice.ready", "wakeWord": config["wakeWord"]})
 
 
 def main():

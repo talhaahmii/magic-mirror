@@ -24,7 +24,8 @@ Item {
         }
 
         const request = new XMLHttpRequest()
-        const url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1&q="
+        const url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video"
+            + "&videoEmbeddable=true&maxResults=1&relevanceLanguage=en&regionCode=US&q="
             + encodeURIComponent(search) + "&key=" + encodeURIComponent(apiKey)
         request.open("GET", url)
         request.onreadystatechange = function() {
@@ -43,18 +44,28 @@ Item {
             }
 
             statusText = result.items[0].snippet.title
-            player.url = "https://www.youtube.com/embed/" + encodeURIComponent(videoId)
-                + "?autoplay=1&controls=1&playsinline=1"
+            const origin = "https://magic-mirror.local"
+            const embedUrl = "https://www.youtube.com/embed/" + encodeURIComponent(videoId)
+                + "?autoplay=1&controls=1&playsinline=1&hl=en&cc_lang_pref=en"
+                + "&origin=" + encodeURIComponent(origin) + "&rel=0&enablejsapi=1"
+            const html = '<!doctype html><html><head>'
+                + '<meta name="referrer" content="strict-origin-when-cross-origin">'
+                + '<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;background:#000}</style>'
+                + '</head><body><iframe allow="autoplay; encrypted-media; picture-in-picture" '
+                + 'src="' + embedUrl.replace(/&/g, '&amp;') + '"></iframe></body></html>'
+            player.loadHtml(html, origin + "/")
         }
         request.send()
     }
 
     function pause() {
-        player.runJavaScript("const video = document.querySelector('video'); if (video) video.pause();")
+        player.runJavaScript("const frame = document.querySelector('iframe'); if (frame) "
+            + "frame.contentWindow.postMessage(JSON.stringify({event: 'command', func: 'pauseVideo', args: []}), '*');")
     }
 
     function resume() {
-        player.runJavaScript("const video = document.querySelector('video'); if (video) video.play();")
+        player.runJavaScript("const frame = document.querySelector('iframe'); if (frame) "
+            + "frame.contentWindow.postMessage(JSON.stringify({event: 'command', func: 'playVideo', args: []}), '*');")
     }
 
     function close() {

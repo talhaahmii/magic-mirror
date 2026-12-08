@@ -23,20 +23,23 @@ def load_voice_module():
     return module
 
 
-def record_clip(config, prompt, seconds=5.0):
+def record_clip(voice, config, prompt, seconds=5.0):
     print(f"\n{prompt}", flush=True)
     time.sleep(1.0)
     print(f"Recording for {seconds:g} seconds...", flush=True)
-    frames = int(seconds * config["sampleRate"])
+    sample_rate = int(config["sampleRate"])
+    input_sample_rate = int(config.get("inputSampleRate", sample_rate))
+    frames = int(seconds * input_sample_rate)
     audio = sd.rec(
         frames,
-        samplerate=config["sampleRate"],
+        samplerate=input_sample_rate,
         channels=1,
         dtype="int16",
         device=config.get("inputDevice"),
         blocking=True,
     )
-    return np.asarray(audio, dtype=np.int16).reshape(-1).tobytes()
+    samples = np.asarray(audio, dtype=np.int16).reshape(-1)
+    return voice.resample_audio(samples, input_sample_rate, sample_rate).tobytes()
 
 
 async def run(args):
@@ -47,22 +50,24 @@ async def run(args):
         raise RuntimeError(f"Qt voice socket is unavailable: {socket_path}")
 
     recognizer = voice.LocalRecognizer(config)
-    if not recognizer.available:
-        raise RuntimeError("Vosk model is unavailable")
     vad = voice.VoiceActivityDetector(config)
     gemini = voice.GeminiConversation(config)
     bridge = voice.Bridge(config["socketPath"])
 
     first_audio = record_clip(
+        voice,
         config,
         "Speak: 'Hey Jarvis, show the weather.'",
     )
     if not vad.is_speech(first_audio):
         raise RuntimeError("Microphone/VAD test failed: no speech detected")
-    first_transcript = recognizer.recognize(first_audio)
-    print(f"Vosk: {first_transcript or '<empty>'}")
-    if not first_transcript:
-        raise RuntimeError("Vosk test failed: empty transcript")
+    if recognizer.available:
+        first_transcript = recognizer.recognize(first_audio)
+        print(f"Vosk: {first_transcript or '<empty>'}")
+        if not first_transcript:
+            raise RuntimeError("Vosk test failed: empty transcript")
+    else:
+        print("Vosk: disabled; using Gemini for speech recognition")
 
     bridge.notify({"action": "mirror.hideWeather"})
     time.sleep(1.0)
@@ -93,6 +98,7 @@ async def run(args):
             raise RuntimeError("Gemini function-call test failed: no tool call received")
 
         second_audio = record_clip(
+            voice,
             config,
             "Speak: 'What did I just ask the mirror to do?'",
         )

@@ -1,7 +1,7 @@
 SUMMARY = "Offline speech recognition Python bindings for Vosk"
 HOMEPAGE = "https://alphacephei.com/vosk/"
 LICENSE = "Apache-2.0"
-LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Apache-2.0;md5=89aea4e17d99a7cacdbeed46a0096b9c"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Apache-2.0;md5=89aea4e17d99a7cacdbeed46a0096b10"
 
 SRC_URI = " \
     https://files.pythonhosted.org/packages/a4/23/3130a69fa0bf4f5566a52e415c18cd854bf561547bb6505666a6eb1bb625/vosk-0.3.45-py3-none-manylinux2014_aarch64.whl;downloadfilename=vosk-0.3.45-py3-none-manylinux2014_aarch64.whl;unpack=0 \
