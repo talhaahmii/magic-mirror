@@ -93,6 +93,19 @@ def strip_wake_word(transcript, wake_word, aliases=None):
     return text
 
 
+def local_command_response(command):
+    action = command["action"]
+    responses = {
+        "youtube.play": f"Playing {command.get('query', '')} on YouTube.",
+        "youtube.pause": "Video paused.",
+        "youtube.resume": "Resuming video.",
+        "youtube.close": "Video closed.",
+        "mirror.showWeather": "Showing the weather.",
+        "mirror.hideWeather": "Hiding the weather.",
+    }
+    return responses.get(action, "Command completed.")
+
+
 def local_command(transcript):
     text = " ".join(transcript.lower().split())
     for prefix in ("play ", "open ", "start "):
@@ -150,6 +163,7 @@ class GeminiConversation:
         self.session_context = None
         self.session = None
         self.connected_at = None
+        self.turn_task = None
 
     @property
     def available(self):
@@ -215,6 +229,13 @@ class GeminiConversation:
             raise
 
     async def close(self):
+        if self.turn_task is not None:
+            self.turn_task.cancel()
+            try:
+                await self.turn_task
+            except asyncio.CancelledError:
+                pass
+            self.turn_task = None
         if self.session_context is not None:
             await self.session_context.__aexit__(None, None, None)
             self.session = None
@@ -225,26 +246,12 @@ class GeminiConversation:
             self.client_context = None
         self.connected_at = None
 
-    async def ask(self, audio, execute_function, audio_callback=None):
-        max_age = float(self.config.get("geminiSessionMaxSeconds", 480))
-        if (
-            self.session is not None
-            and self.connected_at is not None
-            and time.monotonic() - self.connected_at >= max_age
-        ):
-            await self.close()
-        await self.connect()
-        if self.session is None:
-            raise RuntimeError("Gemini is unavailable because no API key is configured")
-
-        await self.session.send_realtime_input(
-            audio=types.Blob(
-                data=audio,
-                mime_type=f"audio/pcm;rate={self.config['sampleRate']}",
-            )
-        )
-        await self.session.send_realtime_input(audio_stream_end=True)
-
+    async def _receive_turn(
+        self,
+        execute_function,
+        audio_callback,
+        transcript_callback,
+    ):
         response_audio = bytearray()
         transcript_parts = []
         tool_calls_executed = False
@@ -275,6 +282,12 @@ class GeminiConversation:
             input_transcription = server_content.input_transcription
             if input_transcription and input_transcription.text:
                 transcript_parts.append(input_transcription.text)
+                if transcript_callback is not None:
+                    transcript_callback("input", input_transcription.text)
+            output_transcription = getattr(server_content, "output_transcription", None)
+            if output_transcription and output_transcription.text:
+                if transcript_callback is not None:
+                    transcript_callback("output", output_transcription.text)
             model_turn = server_content.model_turn
             if model_turn:
                 for part in model_turn.parts:
@@ -290,6 +303,65 @@ class GeminiConversation:
             bytes(response_audio),
             tool_calls_executed,
         )
+
+    async def begin_turn(
+        self,
+        execute_function,
+        audio_callback=None,
+        transcript_callback=None,
+    ):
+        max_age = float(self.config.get("geminiSessionMaxSeconds", 480))
+        if (
+            self.session is not None
+            and self.connected_at is not None
+            and time.monotonic() - self.connected_at >= max_age
+        ):
+            await self.close()
+        await self.connect()
+        if self.session is None:
+            raise RuntimeError("Gemini is unavailable because no API key is configured")
+        if self.turn_task is not None:
+            raise RuntimeError("A Gemini turn is already active")
+        self.turn_task = asyncio.create_task(
+            self._receive_turn(
+                execute_function,
+                audio_callback,
+                transcript_callback,
+            )
+        )
+
+    async def send_turn_audio(self, audio):
+        if self.session is None or not audio:
+            return
+        await self.session.send_realtime_input(
+            audio=types.Blob(
+                data=audio,
+                mime_type=f"audio/pcm;rate={self.config['sampleRate']}",
+            )
+        )
+
+    async def finish_turn(self):
+        if self.session is None or self.turn_task is None:
+            raise RuntimeError("No Gemini turn is active")
+        await self.session.send_realtime_input(audio_stream_end=True)
+        turn_task = self.turn_task
+        self.turn_task = None
+        return await turn_task
+
+    async def ask(
+        self,
+        audio,
+        execute_function,
+        audio_callback=None,
+        transcript_callback=None,
+    ):
+        await self.begin_turn(
+            execute_function,
+            audio_callback,
+            transcript_callback,
+        )
+        await self.send_turn_audio(audio)
+        return await self.finish_turn()
 
 
 class VoiceActivityDetector:
@@ -381,7 +453,14 @@ def wait_for_wake_word(config, wake_model, bridge, stream):
             return bytes(pre_roll)
 
 
-def capture_after_wake(config, stream, pre_roll, vad, initial_silence_seconds=None):
+async def capture_after_wake(
+    config,
+    stream,
+    pre_roll,
+    vad,
+    initial_silence_seconds=None,
+    audio_callback=None,
+):
     sample_rate = config["sampleRate"]
     block_size = int(config.get("audioBlockSize", 1280))
     max_frames = int(float(config.get("maxRecordSeconds", 15.0)) * sample_rate)
@@ -394,11 +473,15 @@ def capture_after_wake(config, stream, pre_roll, vad, initial_silence_seconds=No
 
     if initial_silence_seconds is None:
         initial_silence_seconds = float(config.get("initialSilenceSeconds", 2.5))
+    if audio_callback is not None:
+        await audio_callback(pre_roll)
 
     while recorded_frames < max_frames:
         frames_to_read = min(block_size, max_frames - recorded_frames)
         pcm = read_audio_block(config, stream, frames_to_read)
         chunks.append(pcm)
+        if audio_callback is not None:
+            await audio_callback(pcm)
         block_frames = len(pcm) // 2
         recorded_frames += block_frames
         block_duration = block_frames / sample_rate
@@ -477,50 +560,14 @@ async def run(config):
                     if is_follow_up
                     else None
                 )
-                audio, speech_detected = capture_after_wake(
-                    config,
-                    stream,
-                    pre_roll,
-                    vad,
-                    initial_silence,
-                )
-                stream.abort()
-                pre_roll = b""
-
-                if not speech_detected:
-                    if not is_follow_up:
-                        bridge.notify({
-                            "action": "voice.error",
-                            "message": "No speech detected",
-                        })
-                    break
-
-                local_transcript = ""
-                command = None
-                if local_recognizer.available:
-                    raw_transcript = local_recognizer.recognize(audio)
-                    local_transcript = strip_wake_word(
-                        raw_transcript,
-                        config["wakeWord"],
-                        config.get("wakeWordAliases", ()),
-                    )
-                    command = local_command(local_transcript)
-                if command:
-                    bridge.notify({
-                        "action": "voice.transcript",
-                        "text": local_transcript,
-                    })
-                    bridge.notify(command)
-                    break
-
-                if not gemini.available:
-                    bridge.notify({
-                        "action": "voice.error",
-                        "message": "Command not recognized locally and Gemini is unavailable",
-                    })
-                    break
-
                 try:
+                    def stream_transcript(kind, text):
+                        speaker = "You" if kind == "input" else "Jarvis"
+                        bridge.notify({
+                            "action": "voice.transcript",
+                            "text": f"{speaker}: {text}",
+                        })
+
                     with sd.OutputStream(
                         samplerate=int(config.get("outputSampleRate", config["playbackSampleRate"])),
                         channels=1,
@@ -539,23 +586,85 @@ async def run(config):
                             )
                             output_stream.write(samples)
 
-                        transcript, _, tool_calls_executed = await gemini.ask(
-                            audio,
-                            lambda name, arguments: execute_mirror_function(
-                                bridge, name, arguments
-                            ),
-                            stream_response_audio,
+                        stream_gemini = gemini.available and not local_recognizer.available
+                        if stream_gemini:
+                            await gemini.begin_turn(
+                                lambda name, arguments: execute_mirror_function(
+                                    bridge, name, arguments
+                                ),
+                                stream_response_audio,
+                                stream_transcript,
+                            )
+
+                        audio, speech_detected = await capture_after_wake(
+                            config,
+                            stream,
+                            pre_roll,
+                            vad,
+                            initial_silence,
+                            gemini.send_turn_audio if stream_gemini else None,
                         )
-                    if transcript:
-                        bridge.notify({
-                            "action": "voice.transcript",
-                            "text": transcript,
-                        })
-                        command = local_command(transcript)
-                        if command and not tool_calls_executed:
+                        stream.abort()
+                        pre_roll = b""
+
+                        if not speech_detected:
+                            if gemini.turn_task is not None:
+                                await gemini.close()
+                            if not is_follow_up:
+                                bridge.notify({
+                                    "action": "voice.error",
+                                    "message": "No speech detected",
+                                })
+                            break
+
+                        local_transcript = ""
+                        command = None
+                        if local_recognizer.available:
+                            raw_transcript = local_recognizer.recognize(audio)
+                            local_transcript = strip_wake_word(
+                                raw_transcript,
+                                config["wakeWord"],
+                                config.get("wakeWordAliases", ()),
+                            )
+                            command = local_command(local_transcript)
+                        if command:
+                            bridge.notify({
+                                "action": "voice.transcript",
+                                "text": f"You: {local_transcript}",
+                            })
                             bridge.notify(command)
+                            bridge.notify({
+                                "action": "voice.transcript",
+                                "text": f"Jarvis: {local_command_response(command)}",
+                            })
+                            break
+
+                        if not gemini.available:
+                            bridge.notify({
+                                "action": "voice.error",
+                                "message": "Command not recognized locally and Gemini is unavailable",
+                            })
+                            break
+
+                        if stream_gemini:
+                            transcript, _, tool_calls_executed = await gemini.finish_turn()
+                        else:
+                            transcript, _, tool_calls_executed = await gemini.ask(
+                                audio,
+                                lambda name, arguments: execute_mirror_function(
+                                    bridge, name, arguments
+                                ),
+                                stream_response_audio,
+                                stream_transcript,
+                            )
+                        if transcript:
+                            command = local_command(transcript)
+                            if command and not tool_calls_executed:
+                                bridge.notify(command)
                 except Exception as error:
                     await gemini.close()
+                    if stream.active:
+                        stream.abort()
                     print(f"Gemini request failed: {error}", file=sys.stderr, flush=True)
                     bridge.notify({"action": "voice.error", "message": str(error)})
                     break

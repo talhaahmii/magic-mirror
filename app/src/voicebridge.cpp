@@ -70,9 +70,11 @@ void VoiceBridge::processLine(const QByteArray &line)
     if (action == QStringLiteral("voice.ready") || action == QStringLiteral("voice.listening")) {
         setTranscript(QString());
         setStatus(QStringLiteral("Say %1").arg(message.value(QStringLiteral("wakeWord")).toString()));
+        emit commandReceived(QStringLiteral("voice.restore"), QString());
     } else if (action == QStringLiteral("voice.active")) {
         setTranscript(QString());
         setStatus(QStringLiteral("Listening..."));
+        emit commandReceived(QStringLiteral("voice.duck"), QString());
     } else if (action == QStringLiteral("voice.transcript")) {
         setTranscript(message.value(QStringLiteral("text")).toString());
     } else if (action == QStringLiteral("voice.error")) {

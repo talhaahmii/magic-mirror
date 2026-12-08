@@ -80,6 +80,12 @@ Window {
             case "mirror.hideWeather":
                 weatherWidget.visible = false
                 break
+            case "voice.duck":
+                youtubePlayer.duck()
+                break
+            case "voice.restore":
+                youtubePlayer.restore()
+                break
             }
         }
     }
