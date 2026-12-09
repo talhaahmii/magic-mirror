@@ -929,15 +929,6 @@ async def run(config):
         flush=True,
     )
 
-    if gemini.available:
-        try:
-            await gemini.connect()
-        except Exception as error:
-            print(f"Gemini preconnect failed: {error}", file=sys.stderr, flush=True)
-            await gemini.close()
-            if "404" in str(error):
-                gemini.disable("configured model rejected by the Live API")
-
     sample_rate = int(config["sampleRate"])
     config["inputSampleRate"] = select_audio_sample_rate(config, "input")
     config["outputSampleRate"] = select_audio_sample_rate(config, "output")
@@ -1111,6 +1102,8 @@ async def run(config):
                             bridge.notify(local_play_fallback)
                 except Exception as error:
                     await gemini.close()
+                    if "404" in str(error):
+                        gemini.disable("configured model rejected by the Live API")
                     if stream.active:
                         stream.abort()
                     print(f"Gemini request failed: {error}", file=sys.stderr, flush=True)
@@ -1130,11 +1123,6 @@ async def run(config):
 
             if gemini.available:
                 await gemini.close()
-                try:
-                    await gemini.connect()
-                except Exception as error:
-                    print(f"Gemini reconnect failed: {error}", file=sys.stderr, flush=True)
-                    await gemini.close()
             if not stream.active:
                 stream.start()
             audio_reader.reset()

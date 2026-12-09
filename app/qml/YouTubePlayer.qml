@@ -13,6 +13,7 @@ Item {
     property var candidates: []
     property int candidateIndex: -1
     property int requestSerial: 0
+    property int bufferingEvents: 0
 
     // The IFrame player needs an HTTP Referer to identify the embedding app
     // (YouTube returns error 153 otherwise); loadHtml's base URL provides it.
@@ -109,6 +110,7 @@ Item {
         }
 
         candidateIndex = index
+        bufferingEvents = 0
         const candidate = candidates[index]
         statusText = candidate.title
         const html = '<!doctype html><html><head>'
@@ -117,6 +119,9 @@ Item {
             + '</head><body><div id="player"></div><script>'
             + 'window.mirrorPlaybackState=-1;window.mirrorPlayerError=0;window.mirrorPlayerReady=false;'
             + 'window.mirrorDucked=' + (ducked ? 'true' : 'false') + ';'
+            + 'window.mirrorDownlink=(navigator.connection&&navigator.connection.downlink)||1;'
+            + 'window.mirrorQuality=window.mirrorDownlink>=8?"hd720":window.mirrorDownlink>=4?"large":'
+            + 'window.mirrorDownlink>=1.5?"medium":"small";'
             + 'window.mirrorCall=function(method,arg){var p=window.mirrorPlayer;'
             + 'if(window.mirrorPlayerReady&&p&&typeof p[method]==="function")p[method](arg);};'
             + 'window.mirrorSetDucked=function(ducked){window.mirrorDucked=ducked;'
@@ -126,8 +131,11 @@ Item {
             + ',playerVars:{autoplay:1,controls:1,playsinline:1,enablejsapi:1,rel:0,hl:"en",cc_lang_pref:"en",'
             + 'origin:' + JSON.stringify(origin) + ',widget_referrer:' + JSON.stringify(origin + "/")
             + '},events:{onReady:function(event){window.mirrorPlayerReady=true;'
-            + 'event.target.setVolume(window.mirrorDucked?15:100);event.target.playVideo();},'
-            + 'onStateChange:function(event){window.mirrorPlaybackState=event.data;},'
+            + 'event.target.setVolume(window.mirrorDucked?15:100);'
+            + 'event.target.setPlaybackQuality(window.mirrorQuality);event.target.playVideo();},'
+            + 'onStateChange:function(event){window.mirrorPlaybackState=event.data;'
+            + 'if(event.data===YT.PlayerState.PLAYING)event.target.setPlaybackQuality(window.mirrorQuality);'
+            + 'if(event.data===YT.PlayerState.BUFFERING)window.mirrorPlayerError=window.mirrorPlayerError||0;},'
             + 'onError:function(event){window.mirrorPlayerError=event.data;}}});};'
             + '</script><script src="https://www.youtube.com/iframe_api"></script></body></html>'
         player.loadHtml(html, origin + "/")
@@ -196,6 +204,20 @@ Item {
                         console.warn("YouTube video", root.candidates[index].videoId,
                                      "cannot be embedded, error", result.error)
                         root.loadCandidate(index + 1)
+                    } else if (result.state === 3) {
+                        root.bufferingEvents++
+                        if (root.bufferingEvents >= 2) {
+                            player.runJavaScript(
+                                "var q=window.mirrorQuality;var levels=['hd720','large','medium','small'];"
+                                + "var i=levels.indexOf(q);window.mirrorQuality=levels[Math.min(i+1,levels.length-1)];"
+                                + "window.mirrorCall && window.mirrorCall('setPlaybackQuality',window.mirrorQuality);"
+                                + "window.mirrorQuality"
+                            )
+                            root.bufferingEvents = 0
+                            console.info("YouTube buffering; reducing playback quality")
+                        }
+                    } else if (result.state === 1) {
+                        root.bufferingEvents = 0
                     } else if (result.state === 0) {
                         root.close()
                     }
