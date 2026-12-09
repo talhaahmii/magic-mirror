@@ -68,13 +68,12 @@ void VoiceBridge::processLine(const QByteArray &line)
     const QJsonObject message = document.object();
     const QString action = message.value(QStringLiteral("action")).toString();
     if (action == QStringLiteral("voice.ready") || action == QStringLiteral("voice.listening")) {
-        setTranscript(QString());
         setStatus(QStringLiteral("Say %1").arg(message.value(QStringLiteral("wakeWord")).toString()));
-        emit commandReceived(QStringLiteral("voice.restore"), QString());
+        setDucked(false);
     } else if (action == QStringLiteral("voice.active")) {
         setTranscript(QString());
         setStatus(QStringLiteral("Listening..."));
-        emit commandReceived(QStringLiteral("voice.duck"), QString());
+        setDucked(true);
     } else if (action == QStringLiteral("voice.transcript")) {
         setTranscript(message.value(QStringLiteral("text")).toString());
     } else if (action == QStringLiteral("voice.error")) {
@@ -93,7 +92,17 @@ void VoiceBridge::handleDisconnect()
     m_socket->deleteLater();
     m_socket = nullptr;
     m_buffer.clear();
+    setDucked(false);
     setStatus(QStringLiteral("Voice is not connected"));
+}
+
+void VoiceBridge::setDucked(bool ducked)
+{
+    if (m_ducked == ducked)
+        return;
+    m_ducked = ducked;
+    emit commandReceived(ducked ? QStringLiteral("voice.duck") : QStringLiteral("voice.restore"),
+                         QString());
 }
 
 void VoiceBridge::setStatus(const QString &status)

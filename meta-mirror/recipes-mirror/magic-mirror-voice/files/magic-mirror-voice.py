@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import argparse
 import asyncio
+from contextlib import nullcontext
+from difflib import SequenceMatcher
 import json
 import math
 import re
@@ -14,8 +16,9 @@ import sounddevice as sd
 import webrtcvad
 from google import genai
 from google.genai import types
+from numpy.lib.stride_tricks import sliding_window_view
 from openwakeword.model import Model
-from scipy.signal import resample_poly
+from scipy.signal import firwin, resample_poly
 
 try:
     from vosk import KaldiRecognizer, Model as VoskModel
@@ -72,25 +75,40 @@ class Bridge:
                 self.connection = None
 
 
-def strip_wake_word(transcript, wake_word, aliases=None):
-    text = " ".join(transcript.strip().split())
-    wake_phrases = [wake_word, *(aliases or ())]
+def normalize_words(text):
+    return re.findall(r"[\w']+", text.casefold())
+
+
+def strip_wake_word(transcript, wake_word, aliases=None, min_similarity=0.75):
+    # Speech recognizers often mishear the wake word ("hey travis", "a jarvis"),
+    # so leading words are removed when they are close enough to a wake phrase.
+    tokens = transcript.split()
+    normalized = ["".join(normalize_words(token)) for token in tokens]
+    wake_phrases = [
+        " ".join(words)
+        for words in (normalize_words(phrase) for phrase in (wake_word, *(aliases or ())))
+        if words
+    ]
     for _ in range(3):
-        stripped = False
+        best_length = 0
+        best_ratio = 0.0
         for phrase in wake_phrases:
-            words = re.findall(r"[\w']+", phrase.casefold())
-            if not words:
-                continue
-            pattern = r"^\s*" + r"[\W_]+".join(map(re.escape, words))
-            pattern += r"(?:[\W_]+|$)"
-            match = re.match(pattern, text, flags=re.IGNORECASE)
-            if match:
-                text = text[match.end():].strip()
-                stripped = True
-                break
-        if not stripped:
+            phrase_length = len(phrase.split())
+            for length in range(max(1, phrase_length - 1), phrase_length + 2):
+                if length > len(tokens):
+                    break
+                candidate = " ".join(word for word in normalized[:length] if word)
+                ratio = SequenceMatcher(None, candidate, phrase).ratio()
+                if ratio >= min_similarity and (
+                    ratio > best_ratio or (ratio == best_ratio and length > best_length)
+                ):
+                    best_ratio = ratio
+                    best_length = length
+        if not best_length:
             break
-    return text
+        tokens = tokens[best_length:]
+        normalized = normalized[best_length:]
+    return " ".join(tokens).strip(" ,.!?")
 
 
 def local_command_response(command):
@@ -106,31 +124,136 @@ def local_command_response(command):
     return responses.get(action, "Command completed.")
 
 
+PAUSE_PHRASES = frozenset((
+    "pause",
+    "pause it",
+    "pause video",
+    "pause the video",
+    "pause music",
+    "pause the music",
+    "pause youtube",
+    "stop",
+    "stop music",
+    "stop the music",
+))
+RESUME_PHRASES = frozenset((
+    "play",
+    "play it",
+    "resume",
+    "resume it",
+    "continue",
+    "unpause",
+    "play video",
+    "play the video",
+    "play music",
+    "play the music",
+    "resume video",
+    "resume the video",
+    "resume music",
+    "resume playback",
+    "continue video",
+    "continue the video",
+))
+CLOSE_PHRASES = frozenset((
+    "close",
+    "close video",
+    "close the video",
+    "close youtube",
+    "exit video",
+    "exit youtube",
+    "stop video",
+    "stop the video",
+    "stop youtube",
+    "back to mirror",
+    "back to the mirror",
+    "go back to mirror",
+    "go back to the mirror",
+))
+WEATHER_PHRASES = (
+    "hide weather",
+    "hide the weather",
+    "close weather",
+    "close the weather",
+    "remove weather",
+    "show weather",
+    "show the weather",
+    "show me the weather",
+    "open weather",
+    "display weather",
+    "display the weather",
+)
+LEADING_FILLERS = (
+    "please",
+    "can you",
+    "could you",
+    "would you",
+    "will you",
+    "jarvis",
+    "okay",
+    "ok",
+    "now",
+)
+TRAILING_FILLERS = ("please", "now", "for me")
+YOUTUBE_PLAY_PATTERNS = (
+    r"(?:play|open|start|put on|watch|search for|search|find)\s+(?P<query>.+?)\s+(?:on|from|in|using)\s+youtube",
+    r"(?:search|search on)\s+youtube\s+for\s+(?P<query>.+)",
+    r"youtube\s+(?:play\s+|search\s+(?:for\s+)?)?(?P<query>.+)",
+    r"(?:play|put on)\s+(?P<query>.+)",
+)
+
+
+def normalize_command_text(transcript):
+    text = " ".join(normalize_words(transcript))
+    changed = True
+    while changed and text:
+        changed = False
+        for filler in LEADING_FILLERS:
+            if text == filler or text.startswith(filler + " "):
+                text = text[len(filler):].strip()
+                changed = True
+        for filler in TRAILING_FILLERS:
+            if text.endswith(" " + filler):
+                text = text[:-len(filler)].strip()
+                changed = True
+    return text
+
+
 def local_command(transcript):
-    text = " ".join(transcript.lower().split())
-    for prefix in ("play ", "open ", "start "):
-        for suffix in (" on youtube", " from youtube"):
-            if text.startswith(prefix) and text.endswith(suffix):
-                query = text[len(prefix):-len(suffix)].strip()
-                if query:
-                    return {"action": "youtube.play", "query": query}
-    if text in ("pause", "pause video", "pause music"):
+    text = normalize_command_text(transcript)
+    if not text:
+        return None
+    if text in PAUSE_PHRASES:
         return {"action": "youtube.pause"}
-    if text in ("resume", "continue", "resume video", "play video"):
+    if text in RESUME_PHRASES:
         return {"action": "youtube.resume"}
-    if text in ("close video", "close youtube", "stop video", "back to mirror"):
+    if text in CLOSE_PHRASES:
         return {"action": "youtube.close"}
-    if "hide weather" in text:
-        return {"action": "mirror.hideWeather"}
-    if "weather" in text and any(word in text for word in ("show", "open", "display")):
-        return {"action": "mirror.showWeather"}
+
+    words = set(text.split())
+    if "weather" in words and "youtube" not in words:
+        if words & {"hide", "close", "remove"}:
+            return {"action": "mirror.hideWeather"}
+        if words & {"show", "open", "display"}:
+            return {"action": "mirror.showWeather"}
+        return None
+
+    for pattern in YOUTUBE_PLAY_PATTERNS:
+        match = re.fullmatch(pattern, text)
+        if match:
+            query = re.sub(r"^(?:me|the video|a video of|the song)\s+", "", match["query"]).strip()
+            if query and query not in RESUME_PHRASES and query not in ("video", "music", "it"):
+                return {"action": "youtube.play", "query": query}
     return None
 
 
 class LocalRecognizer:
+    command_phrases = tuple(sorted(PAUSE_PHRASES | RESUME_PHRASES | CLOSE_PHRASES)) + WEATHER_PHRASES
+
     def __init__(self, config):
         self.model = None
         self.sample_rate = config["sampleRate"]
+        self.wake_word = config.get("wakeWord", "")
+        self.wake_aliases = tuple(config.get("wakeWordAliases", ()))
         model_path_text = str(config.get("localSttModelPath", "")).strip()
         if VoskModel is None or not model_path_text:
             return
@@ -138,17 +261,59 @@ class LocalRecognizer:
         if not model_path.is_dir():
             return
         self.model = VoskModel(str(model_path))
+        self.unrestricted = KaldiRecognizer(self.model, self.sample_rate)
+        wake_phrases = [
+            " ".join(normalize_words(phrase))
+            for phrase in (self.wake_word, *self.wake_aliases)
+            if normalize_words(phrase)
+        ]
+        # The wake word is part of the captured audio, so it must be in the grammar
+        # or the recognizer would force-fit it onto a command phrase.
+        self.command = KaldiRecognizer(
+            self.model,
+            self.sample_rate,
+            json.dumps(list(self.command_phrases) + wake_phrases + ["[unk]"]),
+        )
+        self.unrestricted.SetWords(False)
+        self.command.SetWords(False)
 
     @property
     def available(self):
         return self.model is not None
 
-    def recognize(self, audio):
-        recognizer = KaldiRecognizer(self.model, self.sample_rate)
-        recognizer.SetWords(False)
+    def strip_wake_word(self, transcript):
+        return strip_wake_word(transcript, self.wake_word, self.wake_aliases)
+
+    def recognize_with_grammar(self, audio, command=False):
+        recognizer = self.command if command else self.unrestricted
         recognizer.AcceptWaveform(audio)
         result = json.loads(recognizer.FinalResult())
+        recognizer.Reset()
         return result.get("text", "").strip()
+
+    def recognize(self, audio):
+        """Return the transcript with the wake word removed.
+
+        The unrestricted transcript wins whenever it already maps to a command, so
+        the grammar recognizer cannot turn e.g. "play <song> on YouTube" into
+        "play video". The grammar result is only used when it is an exact command
+        phrase with no unknown words after it.
+        """
+        unrestricted = self.strip_wake_word(self.recognize_with_grammar(audio))
+        if local_command(unrestricted):
+            return unrestricted
+
+        constrained_words = self.recognize_with_grammar(audio, command=True).split()
+        while constrained_words and constrained_words[0] == "[unk]":
+            constrained_words.pop(0)
+        constrained = self.strip_wake_word(" ".join(constrained_words))
+        if (
+            constrained
+            and "[unk]" not in constrained.split()
+            and constrained in self.command_phrases
+        ):
+            return constrained
+        return unrestricted
 
 
 class GeminiConversation:
@@ -175,6 +340,9 @@ class GeminiConversation:
                 types.FunctionDeclaration(
                     name="control_mirror",
                     description="Perform a supported Magic Mirror action.",
+                    # Live models default to NON_BLOCKING tool calls; this service
+                    # handles each turn synchronously and needs the model to wait.
+                    behavior=types.Behavior.BLOCKING,
                     parameters=types.Schema(
                         type=types.Type.OBJECT,
                         properties={
@@ -201,13 +369,17 @@ class GeminiConversation:
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(
                         voice_name=self.config["geminiVoice"]
                     )
-                )
+                ),
+                language_code=self.config["languageCode"],
             ),
             tools=[mirror_tool],
             system_instruction=(
-                "You are the concise voice assistant for a smart mirror. "
+                "You are the concise voice assistant for a smart mirror named "
+                f"{self.config.get('wakeWord', 'Jarvis')}. The user's audio may start "
+                "with that wake phrase; ignore it. "
                 "Use control_mirror when the user asks to play, pause, resume, or close "
-                "a YouTube video, or show or hide the weather. Maintain context across "
+                "a YouTube video, or show or hide the weather. For play requests, pass "
+                "only the song or video title as the query. Maintain context across "
                 f"turns and reply in {self.config['languageCode']}."
             ),
         )
@@ -355,13 +527,25 @@ class GeminiConversation:
         audio_callback=None,
         transcript_callback=None,
     ):
-        await self.begin_turn(
-            execute_function,
-            audio_callback,
-            transcript_callback,
-        )
-        await self.send_turn_audio(audio)
-        return await self.finish_turn()
+        # Idle Live sessions can be closed by the server; reconnect once if the
+        # failure happens before any audio reached the model.
+        chunk_bytes = max(2, int(self.config["sampleRate"]) // 10 * 2)
+        for attempt in range(2):
+            try:
+                await self.begin_turn(
+                    execute_function,
+                    audio_callback,
+                    transcript_callback,
+                )
+                for offset in range(0, len(audio), chunk_bytes):
+                    await self.send_turn_audio(audio[offset:offset + chunk_bytes])
+            except Exception as error:
+                await self.close()
+                if attempt:
+                    raise
+                print(f"Gemini send failed, reconnecting: {error}", file=sys.stderr, flush=True)
+                continue
+            return await self.finish_turn()
 
 
 class VoiceActivityDetector:
@@ -404,6 +588,55 @@ def resample_audio(samples, input_sample_rate, output_sample_rate):
     ).astype(np.int16)
 
 
+class StreamingResampler:
+    """Anti-aliased polyphase resampler that keeps filter state between blocks.
+
+    Resampling each block independently clicks at block edges, and
+    audioop.ratecv has no low-pass filter, which aliases 48 kHz microphone
+    noise into the 16 kHz band used by wake-word detection and Vosk.
+    """
+
+    def __init__(self, input_sample_rate, output_sample_rate):
+        divisor = math.gcd(int(input_sample_rate), int(output_sample_rate))
+        self.up = int(output_sample_rate) // divisor
+        self.down = int(input_sample_rate) // divisor
+        self.passthrough = self.up == self.down
+        if self.passthrough:
+            return
+        max_rate = max(self.up, self.down)
+        # Same filter design as scipy.signal.resample_poly.
+        taps = firwin(2 * 10 * max_rate + 1, 1.0 / max_rate, window=("kaiser", 5.0))
+        taps *= self.up
+        self.phase_taps = math.ceil(len(taps) / self.up)
+        padded = np.zeros(self.phase_taps * self.up)
+        padded[:len(taps)] = taps
+        self.phases = padded.reshape(self.phase_taps, self.up).T[:, ::-1].copy()
+        self.reset()
+
+    def reset(self):
+        if self.passthrough:
+            return
+        self.history = np.zeros(self.phase_taps - 1)
+        self.next_position = 0
+
+    def process(self, samples):
+        samples = np.asarray(samples, dtype=np.int16).reshape(-1)
+        if self.passthrough:
+            return samples.copy()
+        buffer = np.concatenate((self.history, samples.astype(np.float64)))
+        end = len(samples) * self.up
+        positions = np.arange(self.next_position, end, self.down)
+        if positions.size:
+            windows = sliding_window_view(buffer, self.phase_taps)[positions // self.up]
+            output = np.einsum("ij,ij->i", windows, self.phases[positions % self.up])
+            self.next_position = int(positions[-1]) + self.down - end
+        else:
+            output = np.empty(0)
+            self.next_position -= end
+        self.history = buffer[len(buffer) - (self.phase_taps - 1):]
+        return np.clip(np.rint(output), -32768, 32767).astype(np.int16)
+
+
 def play_audio(config, audio):
     if not audio:
         return
@@ -419,17 +652,103 @@ def play_audio(config, audio):
     )
 
 
-def read_audio_block(config, stream, frames):
-    input_sample_rate = int(config.get("inputSampleRate", config["sampleRate"]))
-    output_sample_rate = int(config["sampleRate"])
-    input_frames = math.ceil(frames * input_sample_rate / output_sample_rate)
-    audio, _ = stream.read(input_frames)
-    samples = np.asarray(audio, dtype=np.int16).reshape(-1)
-    samples = resample_audio(samples, input_sample_rate, output_sample_rate)
-    return samples[:frames].tobytes()
+def resolve_audio_device(selector, kind):
+    if selector is None or isinstance(selector, int):
+        return selector
+
+    selector_text = str(selector).strip()
+    if not selector_text:
+        return None
+    channel_key = "max_input_channels" if kind == "input" else "max_output_channels"
+    matches = [
+        (index, device)
+        for index, device in enumerate(sd.query_devices())
+        if device[channel_key] > 0
+        and selector_text.casefold() in device["name"].casefold()
+    ]
+    if not matches:
+        available = [
+            device["name"]
+            for device in sd.query_devices()
+            if device[channel_key] > 0
+        ]
+        raise RuntimeError(
+            f"No {kind} device matches {selector!r}; available devices: {available!r}"
+        )
+
+    index, device = matches[0]
+    print(
+        f"Selected {kind} device {index}: {device['name']}",
+        file=sys.stderr,
+        flush=True,
+    )
+    return index
 
 
-def wait_for_wake_word(config, wake_model, bridge, stream):
+def select_audio_sample_rate(config, kind):
+    if kind == "input":
+        configured_rate = int(config.get("inputSampleRate", config["sampleRate"]))
+        check_settings = sd.check_input_settings
+    else:
+        configured_rate = int(config.get("outputSampleRate", config["playbackSampleRate"]))
+        check_settings = sd.check_output_settings
+
+    device_key = f"{kind}Device"
+    device = resolve_audio_device(config.get(device_key), kind)
+    config[device_key] = device
+    candidates = [configured_rate]
+    if device is not None:
+        try:
+            default_rate = int(sd.query_devices(device)["default_samplerate"])
+            candidates.append(default_rate)
+        except (KeyError, TypeError, ValueError, sd.PortAudioError):
+            pass
+    candidates.extend((16000, 44100, 48000))
+
+    for sample_rate in dict.fromkeys(candidates):
+        try:
+            check_settings(device=device, channels=1, dtype="int16", samplerate=sample_rate)
+            if sample_rate != configured_rate:
+                print(
+                    f"Using supported {kind} sample rate {sample_rate} Hz instead of {configured_rate} Hz",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            return sample_rate
+        except sd.PortAudioError:
+            continue
+    raise RuntimeError(f"No supported {kind} sample rate found for device {device!r}")
+
+
+class ContinuousAudioReader:
+    def __init__(self, config, stream):
+        self.stream = stream
+        self.input_sample_rate = int(config.get("inputSampleRate", config["sampleRate"]))
+        self.output_sample_rate = int(config["sampleRate"])
+        self.resampler = StreamingResampler(self.input_sample_rate, self.output_sample_rate)
+        self.buffer = bytearray()
+
+    def reset(self):
+        """Drop buffered audio captured before the input stream was stopped."""
+        self.resampler.reset()
+        self.buffer.clear()
+
+    def read(self, frames):
+        required_bytes = frames * 2
+        while len(self.buffer) < required_bytes:
+            missing_samples = math.ceil((required_bytes - len(self.buffer)) / 2)
+            input_frames = max(
+                1,
+                math.ceil(missing_samples * self.input_sample_rate / self.output_sample_rate),
+            )
+            audio, _ = self.stream.read(input_frames)
+            self.buffer.extend(self.resampler.process(audio).tobytes())
+        result = bytes(self.buffer[:required_bytes])
+        del self.buffer[:required_bytes]
+        return result
+
+
+def wait_for_wake_word(config, wake_model, bridge, audio_reader):
     block_size = int(config.get("audioBlockSize", 1280))
     pre_roll_seconds = max(0.0, float(config.get("preRollSeconds", 0.8)))
     pre_roll_bytes = max(2, math.ceil(pre_roll_seconds * config["sampleRate"]) * 2)
@@ -442,7 +761,7 @@ def wait_for_wake_word(config, wake_model, bridge, stream):
         if now >= next_status:
             bridge.notify(listening_message)
             next_status = now + 1.0
-        pcm = read_audio_block(config, stream, block_size)
+        pcm = audio_reader.read(block_size)
         pre_roll.extend(pcm)
         if len(pre_roll) > pre_roll_bytes:
             del pre_roll[:-pre_roll_bytes]
@@ -455,7 +774,7 @@ def wait_for_wake_word(config, wake_model, bridge, stream):
 
 async def capture_after_wake(
     config,
-    stream,
+    audio_reader,
     pre_roll,
     vad,
     initial_silence_seconds=None,
@@ -478,7 +797,7 @@ async def capture_after_wake(
 
     while recorded_frames < max_frames:
         frames_to_read = min(block_size, max_frames - recorded_frames)
-        pcm = read_audio_block(config, stream, frames_to_read)
+        pcm = audio_reader.read(frames_to_read)
         chunks.append(pcm)
         if audio_callback is not None:
             await audio_callback(pcm)
@@ -536,7 +855,9 @@ async def run(config):
             await gemini.close()
 
     sample_rate = int(config["sampleRate"])
-    input_sample_rate = int(config.get("inputSampleRate", sample_rate))
+    config["inputSampleRate"] = select_audio_sample_rate(config, "input")
+    config["outputSampleRate"] = select_audio_sample_rate(config, "output")
+    input_sample_rate = int(config["inputSampleRate"])
     input_block_size = math.ceil(
         int(config.get("audioBlockSize", 1280)) * input_sample_rate / sample_rate
     )
@@ -547,13 +868,15 @@ async def run(config):
         device=config.get("inputDevice"),
         blocksize=input_block_size,
     ) as stream:
+        audio_reader = ContinuousAudioReader(config, stream)
         while True:
-            pre_roll = wait_for_wake_word(config, wake_model, bridge, stream)
+            pre_roll = wait_for_wake_word(config, wake_model, bridge, audio_reader)
             is_follow_up = False
 
             while True:
                 if not stream.active:
                     stream.start()
+                    audio_reader.reset()
                 bridge.notify({"action": "voice.active"})
                 initial_silence = (
                     float(config.get("followUpSeconds", 5.0))
@@ -568,25 +891,33 @@ async def run(config):
                             "text": f"{speaker}: {text}",
                         })
 
-                    with sd.OutputStream(
-                        samplerate=int(config.get("outputSampleRate", config["playbackSampleRate"])),
-                        channels=1,
-                        dtype="int16",
-                        device=config.get("outputDevice"),
-                    ) as output_stream:
-                        def stream_response_audio(chunk):
-                            samples = np.frombuffer(chunk, dtype=np.int16)
-                            output_sample_rate = int(
-                                config.get("outputSampleRate", config["playbackSampleRate"])
-                            )
-                            samples = resample_audio(
-                                samples,
-                                int(config["playbackSampleRate"]),
-                                output_sample_rate,
-                            )
-                            output_stream.write(samples)
+                    stream_gemini = gemini.available and not local_recognizer.available
+                    output_sample_rate = int(
+                        config.get("outputSampleRate", config["playbackSampleRate"])
+                    )
+                    output_context = (
+                        sd.OutputStream(
+                            samplerate=output_sample_rate,
+                            channels=1,
+                            dtype="int16",
+                            device=config.get("outputDevice"),
+                        )
+                        if gemini.available
+                        else nullcontext()
+                    )
+                    with output_context as output_stream:
+                        response_resampler = StreamingResampler(
+                            int(config["playbackSampleRate"]),
+                            output_sample_rate,
+                        )
 
-                        stream_gemini = gemini.available and not local_recognizer.available
+                        def stream_response_audio(chunk):
+                            if output_stream is None:
+                                return
+                            output_stream.write(
+                                response_resampler.process(np.frombuffer(chunk, dtype=np.int16))
+                            )
+
                         if stream_gemini:
                             await gemini.begin_turn(
                                 lambda name, arguments: execute_mirror_function(
@@ -598,7 +929,7 @@ async def run(config):
 
                         audio, speech_detected = await capture_after_wake(
                             config,
-                            stream,
+                            audio_reader,
                             pre_roll,
                             vad,
                             initial_silence,
@@ -607,7 +938,26 @@ async def run(config):
                         stream.abort()
                         pre_roll = b""
 
-                        if not speech_detected:
+                        local_transcript = ""
+                        command = None
+                        if local_recognizer.available and (speech_detected or not is_follow_up):
+                            # A command spoken in the same breath as the wake word
+                            # can be entirely inside the pre-roll, so it is checked
+                            # even when no further speech was detected.
+                            local_transcript = local_recognizer.recognize(audio)
+                            print(
+                                f"Local transcript: {local_transcript or '<empty>'}",
+                                file=sys.stderr,
+                                flush=True,
+                            )
+                            command = local_command(local_transcript)
+                            if speech_detected or command:
+                                bridge.notify({
+                                    "action": "voice.transcript",
+                                    "text": f"You: {local_transcript or 'No speech recognized'}",
+                                })
+
+                        if not speech_detected and not command:
                             if gemini.turn_task is not None:
                                 await gemini.close()
                             if not is_follow_up:
@@ -617,21 +967,9 @@ async def run(config):
                                 })
                             break
 
-                        local_transcript = ""
-                        command = None
-                        if local_recognizer.available:
-                            raw_transcript = local_recognizer.recognize(audio)
-                            local_transcript = strip_wake_word(
-                                raw_transcript,
-                                config["wakeWord"],
-                                config.get("wakeWordAliases", ()),
-                            )
-                            command = local_command(local_transcript)
                         if command:
-                            bridge.notify({
-                                "action": "voice.transcript",
-                                "text": f"You: {local_transcript}",
-                            })
+                            if gemini.turn_task is not None:
+                                await gemini.close()
                             bridge.notify(command)
                             bridge.notify({
                                 "action": "voice.transcript",
@@ -657,9 +995,15 @@ async def run(config):
                                 stream_response_audio,
                                 stream_transcript,
                             )
-                        if transcript:
-                            command = local_command(transcript)
-                            if command and not tool_calls_executed:
+                        if transcript and not tool_calls_executed:
+                            command = local_command(
+                                strip_wake_word(
+                                    transcript,
+                                    config["wakeWord"],
+                                    config.get("wakeWordAliases", ()),
+                                )
+                            )
+                            if command:
                                 bridge.notify(command)
                 except Exception as error:
                     await gemini.close()
@@ -673,8 +1017,6 @@ async def run(config):
                 if float(config.get("followUpSeconds", 5.0)) <= 0.0:
                     break
 
-            if not stream.active:
-                stream.start()
             if gemini.available:
                 await gemini.close()
                 try:
@@ -682,6 +1024,10 @@ async def run(config):
                 except Exception as error:
                     print(f"Gemini reconnect failed: {error}", file=sys.stderr, flush=True)
                     await gemini.close()
+            if not stream.active:
+                stream.start()
+            audio_reader.reset()
+            wake_model.reset()
             bridge.notify({"action": "voice.ready", "wakeWord": config["wakeWord"]})
 
 

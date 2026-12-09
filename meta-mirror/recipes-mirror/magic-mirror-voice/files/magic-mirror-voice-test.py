@@ -45,6 +45,8 @@ def record_clip(voice, config, prompt, seconds=5.0):
 async def run(args):
     voice = load_voice_module()
     config = voice.load_config(args.config)
+    config["inputSampleRate"] = voice.select_audio_sample_rate(config, "input")
+    config["outputSampleRate"] = voice.select_audio_sample_rate(config, "output")
     socket_path = Path(config["socketPath"])
     if not socket_path.exists():
         raise RuntimeError(f"Qt voice socket is unavailable: {socket_path}")
@@ -62,9 +64,11 @@ async def run(args):
     if not vad.is_speech(first_audio):
         raise RuntimeError("Microphone/VAD test failed: no speech detected")
     if recognizer.available:
-        first_transcript = recognizer.recognize(first_audio)
-        print(f"Vosk: {first_transcript or '<empty>'}")
-        if not first_transcript:
+        local_transcript = recognizer.recognize(first_audio)
+        command = voice.local_command(local_transcript)
+        print(f"Vosk command text: {local_transcript or '<empty>'}")
+        print(f"Vosk command: {command or '<not recognized>'}")
+        if not local_transcript:
             raise RuntimeError("Vosk test failed: empty transcript")
     else:
         print("Vosk: disabled; using Gemini for speech recognition")

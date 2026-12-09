@@ -424,7 +424,9 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
 
 5. Review `geminiModel`, `geminiVoice`, `inputDevice`, and `outputDevice` in
    `/etc/magic-mirror/voice.json`. The bundled local Vosk model is enabled at
-   `/usr/share/vosk/vosk-model-small-en-us-0.15`; device values may be ALSA device names or indexes.
+   `/usr/share/vosk/vosk-model-small-en-us-0.15`. Device values should be stable PortAudio
+   name substrings such as `USB Audio Device` or `Jabra SPEAK 510 USB`; numeric indexes work
+   but can change when USB devices are reordered.
 6. Enable YouTube playback by creating a restricted YouTube Data API v3 key and setting
    `youtubeApiKey` in `/etc/magic-mirror/config.json`. The key is sent from the Pi to Google and
    should have a strict quota and API restriction.
@@ -439,9 +441,13 @@ sudo -u weston /usr/bin/magic-mirror-voice-test
 systemctl start magic-mirror-voice
 ```
 
-Supported commands include `play <title> on YouTube`, `pause video`, `resume video`, `close video`,
-`show weather`, and `hide weather`. These commands are handled locally when Vosk recognizes them;
-other utterances use Gemini. A successful Gemini answer opens a five-second follow-up window, so
+Supported commands include `play <title>` / `play <title> on YouTube`, `pause` / `pause video`,
+`resume` / `play video`, `close video` / `stop video`, `show weather`, and `hide weather`. Fillers
+such as "please" or "can you" are ignored, and the wake word is removed even when it is misheard
+(for example "hey travis"). A command can follow the wake word in the same breath. These commands
+are handled locally when Vosk recognizes them; other utterances use Gemini. If an embedded video is
+blocked by its owner, the player automatically tries the next search result. A successful Gemini
+answer opens a five-second follow-up window, so
 another utterance can continue the session without repeating the wake word. Check voice logs with
 `journalctl -u magic-mirror-voice -f`. Protect the API key; anyone with it can consume your quota.
 

@@ -16,11 +16,11 @@
     "vadAggressiveness": 2,
     "vadSpeechFrameFraction": 0.25,
     "initialSilenceSeconds": 2.5,
-    "silenceSeconds": 0.6,
+    "silenceSeconds": 0.8,
     "maxRecordSeconds": 15,
     "followUpSeconds": 3,
     "localSttModelPath": "/usr/share/vosk/vosk-model-small-en-us-0.15",
     "languageCode": "en-US",
-    "inputDevice": 1,
-    "outputDevice": 2
+    "inputDevice": "USB Audio Device",
+    "outputDevice": "Jabra SPEAK 510 USB"
 }

@@ -35,10 +35,12 @@ private:
     void processLine(const QByteArray &line);
     void setStatus(const QString &status);
     void setTranscript(const QString &transcript);
+    void setDucked(bool ducked);
 
     QLocalServer m_server;
     QLocalSocket *m_socket = nullptr;
     QByteArray m_buffer;
     QString m_status = QStringLiteral("Voice is not connected");
     QString m_transcript;
+    bool m_ducked = false;
 };

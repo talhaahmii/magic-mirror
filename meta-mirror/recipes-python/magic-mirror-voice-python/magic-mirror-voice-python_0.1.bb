@@ -36,6 +36,20 @@ do_compile() {
         --platform manylinux_2_17_aarch64 \
         --platform manylinux_2_28_aarch64 \
         openwakeword==0.6.0
+
+    for package in \
+        certifi \
+        cffi \
+        cryptography \
+        idna \
+        pycparser \
+        requests \
+        setuptools \
+        tqdm \
+        urllib3 \
+        websockets; do
+        rm -f ${S}/wheels/${package}-*.whl
+    done
 }
 
 do_install() {
@@ -49,6 +63,21 @@ do_install() {
         ${D}${PYTHON_SITEPACKAGES_DIR}/numpy/random/lib/libnpyrandom.a
 }
 
-RDEPENDS:${PN} += "python3-core python3-modules portaudio-v19 zlib"
+RDEPENDS:${PN} += " \
+    portaudio-v19 \
+    python3-certifi \
+    python3-cffi \
+    python3-core \
+    python3-cryptography \
+    python3-idna \
+    python3-modules \
+    python3-pycparser \
+    python3-requests \
+    python3-setuptools \
+    python3-tqdm \
+    python3-urllib3 \
+    python3-websockets \
+    zlib \
+"
 INSANE_SKIP:${PN} += "already-stripped ldflags file-rdeps"
 FILES:${PN} += "${PYTHON_SITEPACKAGES_DIR}"
