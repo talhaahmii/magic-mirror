@@ -451,6 +451,14 @@ answer opens a five-second follow-up window, so
 another utterance can continue the session without repeating the wake word. Check voice logs with
 `journalctl -u magic-mirror-voice -f`. Protect the API key; anyone with it can consume your quota.
 
+Song titles are open vocabulary, and the small offline Vosk model often mishears them. When a
+Gemini key is configured, play requests are sent to Gemini (`preferGeminiForPlay`), whose
+transcription is much more accurate; the Vosk result is only used if Gemini fails. To check what
+the microphone actually captured, set `"debugAudioPath": "/tmp/last-command.wav"` in `voice.json`,
+restart the service, speak a command, and play the file back with
+`aplay /tmp/last-command.wav`. If it sounds quiet or distorted, adjust the capture level with
+`alsamixer` (F6 to select the USB microphone, F4 for capture) and speak within about 1 m of the mic.
+
 ## App development
 
 **On a desktop with Qt ≥ 6.5** (fastest loop):

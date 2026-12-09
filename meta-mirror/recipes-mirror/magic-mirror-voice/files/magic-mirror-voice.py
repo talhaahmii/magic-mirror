@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import asyncio
-from contextlib import nullcontext
+from contextlib import ExitStack
 from difflib import SequenceMatcher
 import json
 import math
@@ -9,6 +9,7 @@ import re
 import socket
 import sys
 import time
+import wave
 from pathlib import Path
 
 import numpy as np
@@ -218,6 +219,31 @@ def normalize_command_text(transcript):
     return text
 
 
+LOOSE_PLAY_WORDS = r"(?:play|player|played|plays|playing)"
+PLAY_QUERY_PREFIXES = re.compile(
+    r"^(?:(?:me|us)\s+)?(?:(?:a|the|some|this|that)\s+)?(?:(?:song|songs|video|music|track)\s+)?"
+    r"(?:(?:called|named|of)\s+)?"
+)
+
+
+def loose_play_command(transcript):
+    """Offline fallback for open-vocabulary titles that Vosk mis-segments.
+
+    Finds a play-like word anywhere in the transcript (e.g. "hey dad with play
+    a song faded" or "player ship of you") and uses the words after it.
+    """
+    text = normalize_command_text(transcript)
+    matches = list(re.finditer(rf"(?<!\bthe )(?<!\ba )\b{LOOSE_PLAY_WORDS}\b\s+(?P<query>.+)", text))
+    if not matches:
+        return None
+    query = matches[-1]["query"]
+    query = re.sub(r"\s+(?:on|from|in)\s+youtube$", "", query)
+    query = PLAY_QUERY_PREFIXES.sub("", query).strip()
+    if not query or query in RESUME_PHRASES or query in ("video", "music", "it", "song"):
+        return None
+    return {"action": "youtube.play", "query": query}
+
+
 def local_command(transcript):
     text = normalize_command_text(transcript)
     if not text:
@@ -334,6 +360,10 @@ class GeminiConversation:
     def available(self):
         return bool(self.api_key)
 
+    def disable(self, reason):
+        self.api_key = None
+        print(f"Gemini disabled: {reason}", file=sys.stderr, flush=True)
+
     def _live_config(self):
         mirror_tool = types.Tool(
             function_declarations=[
@@ -387,7 +417,14 @@ class GeminiConversation:
     async def connect(self):
         if self.session is not None or not self.available:
             return
-        self.client_context = genai.Client(api_key=self.api_key).aio
+        # The Live API websocket only exists on v1beta; google-genai 3.x
+        # defaults to v1, which fails with "HTTP 404".
+        self.client_context = genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(
+                api_version=self.config.get("geminiApiVersion", "v1beta")
+            ),
+        ).aio
         self.client = await self.client_context.__aenter__()
         self.session_context = self.client.live.connect(
             model=self.config["geminiModel"],
@@ -818,6 +855,43 @@ async def capture_after_wake(
     return b"".join(chunks), speech_detected
 
 
+def trim_wake_word_audio(config, audio, pre_roll_bytes):
+    """Drop most of the pre-roll, which contains the wake word itself.
+
+    The small Vosk model mishears "hey jarvis" ("hey dad with", "their
+    daughters"), and that garbage skews its language model for the words that
+    follow. A short tail is kept in case the command started right away.
+    """
+    keep_bytes = int(float(config.get("localSttPreRollSeconds", 0.3)) * config["sampleRate"]) * 2
+    drop_bytes = max(0, min(pre_roll_bytes, len(audio)) - keep_bytes)
+    return audio[drop_bytes - drop_bytes % 2:]
+
+
+def save_debug_audio(config, audio):
+    if not audio:
+        return
+    samples = np.frombuffer(audio, dtype=np.int16).astype(np.float64)
+    rms = math.sqrt(float(np.mean(samples * samples)))
+    peak = int(np.max(np.abs(samples)))
+    print(
+        f"Local audio level: RMS={rms:.0f}, peak={peak}, samples={len(samples)}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+    path = str(config.get("debugAudioPath", "")).strip()
+    if not path:
+        return
+    try:
+        with wave.open(path, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(int(config["sampleRate"]))
+            wav_file.writeframes(audio)
+    except OSError as error:
+        print(f"Cannot save debug audio to {path}: {error}", file=sys.stderr, flush=True)
+
+
 def execute_mirror_function(bridge, name, arguments):
     if name != "control_mirror":
         return {"success": False, "error": f"Unknown function: {name}"}
@@ -846,6 +920,14 @@ async def run(config):
     gemini = GeminiConversation(config)
     if not local_recognizer.available and not gemini.available:
         raise RuntimeError("Neither a local speech model nor a Gemini API key is available")
+    print(
+        f"Voice service: local STT={'on' if local_recognizer.available else 'off'}, "
+        f"Gemini={'on' if gemini.available else 'off'} "
+        f"({config.get('geminiModel')}, api {config.get('geminiApiVersion', 'v1beta')}), "
+        f"local pre-roll {float(config.get('localSttPreRollSeconds', 0.3)):g}s",
+        file=sys.stderr,
+        flush=True,
+    )
 
     if gemini.available:
         try:
@@ -853,6 +935,8 @@ async def run(config):
         except Exception as error:
             print(f"Gemini preconnect failed: {error}", file=sys.stderr, flush=True)
             await gemini.close()
+            if "404" in str(error):
+                gemini.disable("configured model rejected by the Live API")
 
     sample_rate = int(config["sampleRate"])
     config["inputSampleRate"] = select_audio_sample_rate(config, "input")
@@ -883,6 +967,7 @@ async def run(config):
                     if is_follow_up
                     else None
                 )
+                local_play_fallback = None
                 try:
                     def stream_transcript(kind, text):
                         speaker = "You" if kind == "input" else "Jarvis"
@@ -895,25 +980,24 @@ async def run(config):
                     output_sample_rate = int(
                         config.get("outputSampleRate", config["playbackSampleRate"])
                     )
-                    output_context = (
-                        sd.OutputStream(
-                            samplerate=output_sample_rate,
-                            channels=1,
-                            dtype="int16",
-                            device=config.get("outputDevice"),
-                        )
-                        if gemini.available
-                        else nullcontext()
-                    )
-                    with output_context as output_stream:
+                    with ExitStack() as output_stack:
+                        output_stream = None
                         response_resampler = StreamingResampler(
                             int(config["playbackSampleRate"]),
                             output_sample_rate,
                         )
 
                         def stream_response_audio(chunk):
+                            nonlocal output_stream
                             if output_stream is None:
-                                return
+                                output_stream = output_stack.enter_context(
+                                    sd.OutputStream(
+                                        samplerate=output_sample_rate,
+                                        channels=1,
+                                        dtype="int16",
+                                        device=config.get("outputDevice"),
+                                    )
+                                )
                             output_stream.write(
                                 response_resampler.process(np.frombuffer(chunk, dtype=np.int16))
                             )
@@ -936,21 +1020,28 @@ async def run(config):
                             gemini.send_turn_audio if stream_gemini else None,
                         )
                         stream.abort()
+                        local_audio = trim_wake_word_audio(config, audio, len(pre_roll))
                         pre_roll = b""
+                        save_debug_audio(config, local_audio)
 
                         local_transcript = ""
                         command = None
                         if local_recognizer.available and (speech_detected or not is_follow_up):
-                            # A command spoken in the same breath as the wake word
-                            # can be entirely inside the pre-roll, so it is checked
-                            # even when no further speech was detected.
-                            local_transcript = local_recognizer.recognize(audio)
+                            local_transcript = local_recognizer.recognize(local_audio)
                             print(
                                 f"Local transcript: {local_transcript or '<empty>'}",
                                 file=sys.stderr,
                                 flush=True,
                             )
                             command = local_command(local_transcript)
+                            if command is None and not gemini.available:
+                                command = loose_play_command(local_transcript)
+                            if command and command["action"] == "youtube.play":
+                                print(
+                                    f"Local play query: {command['query']}",
+                                    file=sys.stderr,
+                                    flush=True,
+                                )
                             if speech_detected or command:
                                 bridge.notify({
                                     "action": "voice.transcript",
@@ -966,6 +1057,17 @@ async def run(config):
                                     "message": "No speech detected",
                                 })
                             break
+
+                        # Song titles are open vocabulary that the small Vosk model
+                        # often mishears; Gemini's transcription is far more accurate.
+                        if (
+                            command
+                            and command["action"] == "youtube.play"
+                            and gemini.available
+                            and config.get("preferGeminiForPlay", True)
+                        ):
+                            local_play_fallback = command
+                            command = None
 
                         if command:
                             if gemini.turn_task is not None:
@@ -1002,15 +1104,24 @@ async def run(config):
                                     config["wakeWord"],
                                     config.get("wakeWordAliases", ()),
                                 )
-                            )
+                            ) or local_play_fallback
                             if command:
                                 bridge.notify(command)
+                        elif not tool_calls_executed and local_play_fallback:
+                            bridge.notify(local_play_fallback)
                 except Exception as error:
                     await gemini.close()
                     if stream.active:
                         stream.abort()
                     print(f"Gemini request failed: {error}", file=sys.stderr, flush=True)
-                    bridge.notify({"action": "voice.error", "message": str(error)})
+                    if local_play_fallback:
+                        bridge.notify(local_play_fallback)
+                        bridge.notify({
+                            "action": "voice.transcript",
+                            "text": f"Jarvis: {local_command_response(local_play_fallback)}",
+                        })
+                    else:
+                        bridge.notify({"action": "voice.error", "message": str(error)})
                     break
 
                 is_follow_up = True

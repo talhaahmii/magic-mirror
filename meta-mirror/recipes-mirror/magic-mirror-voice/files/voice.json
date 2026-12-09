@@ -20,6 +20,9 @@
     "maxRecordSeconds": 15,
     "followUpSeconds": 3,
     "localSttModelPath": "/usr/share/vosk/vosk-model-small-en-us-0.15",
+    "localSttPreRollSeconds": 0.3,
+    "preferGeminiForPlay": true,
+    "debugAudioPath": "/tmp/last-command.wav",
     "languageCode": "en-US",
     "inputDevice": "USB Audio Device",
     "outputDevice": "Jabra SPEAK 510 USB"
