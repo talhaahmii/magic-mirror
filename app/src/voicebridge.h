@@ -2,6 +2,7 @@
 
 #include <QLocalServer>
 #include <QObject>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
 class QLocalSocket;
@@ -38,6 +39,7 @@ private:
     void setDucked(bool ducked);
 
     QLocalServer m_server;
+    QTimer m_resetTimer;
     QLocalSocket *m_socket = nullptr;
     QByteArray m_buffer;
     QString m_status = QStringLiteral("Voice is not connected");

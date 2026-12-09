@@ -10,12 +10,19 @@ Q_LOGGING_CATEGORY(lcVoice, "mirror.voice")
 
 namespace {
 constexpr auto SocketPath = "/run/magic-mirror/voice.sock";
+// How long the last exchange stays visible after a session ends before the
+// screen returns to the wake-word prompt.
+constexpr int TranscriptHoldMs = 4000;
 }
 
 VoiceBridge::VoiceBridge(QObject *parent)
     : QObject(parent)
 {
     connect(&m_server, &QLocalServer::newConnection, this, &VoiceBridge::acceptConnection);
+
+    m_resetTimer.setSingleShot(true);
+    m_resetTimer.setInterval(TranscriptHoldMs);
+    connect(&m_resetTimer, &QTimer::timeout, this, [this] { setTranscript(QString()); });
 
     QFile::remove(QString::fromLatin1(SocketPath));
     if (!m_server.listen(QString::fromLatin1(SocketPath))) {
@@ -68,17 +75,27 @@ void VoiceBridge::processLine(const QByteArray &line)
     const QJsonObject message = document.object();
     const QString action = message.value(QStringLiteral("action")).toString();
     if (action == QStringLiteral("voice.ready") || action == QStringLiteral("voice.listening")) {
+        // voice.ready marks the end of a session; voice.listening repeats every
+        // second while waiting, so it must not keep restarting the countdown.
         setStatus(QStringLiteral("Say %1").arg(message.value(QStringLiteral("wakeWord")).toString()));
         setDucked(false);
+        if (!m_transcript.isEmpty() && !m_resetTimer.isActive())
+            m_resetTimer.start();
     } else if (action == QStringLiteral("voice.active")) {
+        m_resetTimer.stop();
         setTranscript(QString());
         setStatus(QStringLiteral("Listening..."));
         setDucked(true);
     } else if (action == QStringLiteral("voice.transcript")) {
+        m_resetTimer.stop();
         setTranscript(message.value(QStringLiteral("text")).toString());
     } else if (action == QStringLiteral("voice.error")) {
+        const QString error = message.value(QStringLiteral("message")).toString();
         setStatus(QStringLiteral("Voice error"));
-        qCWarning(lcVoice) << message.value(QStringLiteral("message")).toString();
+        // Show the reason briefly unless it would hide what the user said.
+        if (m_transcript.isEmpty())
+            setTranscript(error);
+        qCWarning(lcVoice) << error;
     } else if (!action.isEmpty()) {
         emit commandReceived(action, message.value(QStringLiteral("query")).toString());
     }
@@ -92,6 +109,8 @@ void VoiceBridge::handleDisconnect()
     m_socket->deleteLater();
     m_socket = nullptr;
     m_buffer.clear();
+    m_resetTimer.stop();
+    setTranscript(QString());
     setDucked(false);
     setStatus(QStringLiteral("Voice is not connected"));
 }
