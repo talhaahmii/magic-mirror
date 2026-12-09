@@ -1,0 +1,24 @@
+#!/bin/sh
+# Make PulseAudio use the configured speaker and microphone by default.
+# MIRROR_AUDIO_SINK / MIRROR_AUDIO_SOURCE are case-insensitive substrings of
+# the names shown by `pactl list short sinks` / `pactl list short sources`.
+
+select_default() {
+    kind=$1
+    pattern=$2
+    [ -n "$pattern" ] || return 0
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        name=$(pactl list short "${kind}s" 2>/dev/null \
+            | cut -f2 | grep -v '\.monitor$' | grep -i -m1 -- "$pattern")
+        if [ -n "$name" ]; then
+            pactl "set-default-$kind" "$name" && echo "Default $kind: $name"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "No PulseAudio $kind matches '$pattern'; keeping the default" >&2
+}
+
+select_default sink "$MIRROR_AUDIO_SINK"
+select_default source "$MIRROR_AUDIO_SOURCE"
+exit 0

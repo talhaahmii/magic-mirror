@@ -1,7 +1,6 @@
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
-#include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
 #include "mirrorconfig.h"
 #include "weatherservice.h"
@@ -9,7 +8,6 @@
 
 int main(int argc, char *argv[])
 {
-    QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("magic-mirror"));
     app.setApplicationVersion(QStringLiteral("0.1.0"));

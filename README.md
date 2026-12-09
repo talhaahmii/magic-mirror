@@ -30,7 +30,11 @@ magic-mirror/
 │   │   ├── magic-mirror_0.1.bb          app recipe
 │   │   └── files/
 │   │       ├── magic-mirror.service
+│   │       ├── magic-mirror-audio.service   PulseAudio shared by UI and voice
 │   │       └── config.json
+│   ├── recipes-python/mirror-yt-dlp/    yt-dlp + challenge solver scripts
+│   ├── recipes-devtools/deno-bin/       Deno runtime used by yt-dlp
+│   ├── recipes-qt/qt6/qtmultimedia_%.bbappend   FFmpeg-only media backend
 │   ├── recipes-graphics/wayland/
 │   │   ├── weston-init.bbappend
 │   │   └── weston-init/weston.ini       kiosk display config
@@ -45,12 +49,14 @@ magic-mirror/
     ├── src/
     │   ├── main.cpp
     │   ├── mirrorconfig.h / mirrorconfig.cpp
-    │   └── weatherservice.h / weatherservice.cpp
+    │   ├── weatherservice.h / weatherservice.cpp
+    │   └── youtuberesolver.h / youtuberesolver.cpp   yt-dlp stream lookup
     └── qml/
         ├── Main.qml
         ├── ClockWidget.qml
         ├── WeatherWidget.qml
-        └── ComplimentWidget.qml
+        ├── ComplimentWidget.qml
+        └── YouTubePlayer.qml
 ```
 
 ## Stack
@@ -64,6 +70,8 @@ magic-mirror/
 | Init         | systemd, systemd-networkd, wpa_supplicant                 |
 | Display      | Weston `kiosk-shell.so` + Qt `wayland` QPA                |
 | Weather      | [Open-Meteo](https://open-meteo.com) (no API key needed)  |
+| Video        | Qt Multimedia (FFmpeg backend) + yt-dlp, no web browser   |
+| Audio        | PulseAudio shared by the UI and the voice assistant       |
 
 ## Supported boards
 
@@ -424,13 +432,18 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
 
 5. Review `geminiModel`, `geminiVoice`, `inputDevice`, and `outputDevice` in
    `/etc/magic-mirror/voice.json`. The bundled local Vosk model is enabled at
-   `/usr/share/vosk/vosk-model-small-en-us-0.15`. Device values should be stable PortAudio
-   name substrings such as `USB Audio Device`; numeric indexes work but can change when USB
-   devices are reordered. The default `pulse` output routes assistant speech through the
-   shared audio server so it can play alongside YouTube.
+   `/usr/share/vosk/vosk-model-small-en-us-0.15`. Both devices default to `pulse`, so the
+   assistant shares the speaker with YouTube. The physical speaker and microphone are chosen by
+   `MIRROR_AUDIO_SINK` (default `Jabra`) and `MIRROR_AUDIO_SOURCE` (default `USB_Audio_Device`)
+   in `magic-mirror-audio.service`; these are substrings of the names listed by
+   `pactl list short sinks` / `pactl list short sources`.
 6. Enable YouTube playback by creating a restricted YouTube Data API v3 key and setting
    `youtubeApiKey` in `/etc/magic-mirror/config.json`. The key is sent from the Pi to Google and
-   should have a strict quota and API restriction.
+   should have a strict quota and API restriction. The API is only used for search; the video is
+   resolved by `yt-dlp` (with the Deno runtime for YouTube's JavaScript challenges) and played
+   at up to 480p by Qt Multimedia in a panel below the clock and weather. YouTube changes often;
+   if playback stops working, update yt-dlp with
+   `bitbake -c cleansstate mirror-yt-dlp && bitbake mirror-image` and reflash.
 7. Restart the services with `systemctl restart magic-mirror magic-mirror-voice`.
 8. Stop the voice service temporarily, then run `/usr/bin/magic-mirror-voice-test` as `weston` to
    test microphone capture, VAD, Vosk, persistent Gemini Live turns, function calls, and the Qt
@@ -446,8 +459,9 @@ Supported commands include `play <title>` / `play <title> on YouTube`, `pause` /
 `resume` / `play video`, `close video` / `stop video`, `show weather`, and `hide weather`. Fillers
 such as "please" or "can you" are ignored, and the wake word is removed even when it is misheard
 (for example "hey travis"). A command can follow the wake word in the same breath. These commands
-are handled locally when Vosk recognizes them; other utterances use Gemini. If an embedded video is
-blocked by its owner, the player automatically tries the next search result. A successful Gemini
+are handled locally when Vosk recognizes them; other utterances use Gemini. If a video cannot be
+played (for example age-restricted or region-blocked), the player automatically tries the next
+search result. A successful Gemini
 answer opens a five-second follow-up window, so
 another utterance can continue the session without repeating the wake word. Check voice logs with
 `journalctl -u magic-mirror-voice -f`. Protect the API key; anyone with it can consume your quota.
@@ -462,7 +476,8 @@ restart the service, speak a command, and play the file back with
 
 ## App development
 
-**On a desktop with Qt ≥ 6.5** (fastest loop):
+**On a desktop with Qt ≥ 6.5** and the Qt Multimedia module (fastest loop; YouTube playback also
+needs `yt-dlp` and `deno` on `PATH`):
 
 ```bash
 cmake -S app -B app/build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64

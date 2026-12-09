@@ -10,7 +10,11 @@ RuntimeDirectory=magic-mirror
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
 Environment=XDG_RUNTIME_DIR=/run/magic-mirror
+# Substrings of the PulseAudio speaker / microphone names to use by default.
+Environment=MIRROR_AUDIO_SINK=Jabra
+Environment=MIRROR_AUDIO_SOURCE=USB_Audio_Device
 ExecStart=/usr/bin/pulseaudio --daemonize=no --exit-idle-time=-1
+ExecStartPost=/usr/libexec/magic-mirror-audio-select
 Restart=on-failure
 RestartSec=3
 

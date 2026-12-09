@@ -9,6 +9,7 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/../../../:${THISDIR}/files:"
 SRC_URI = "file://app \
            file://magic-mirror.service \
            file://magic-mirror-audio.service \
+           file://magic-mirror-audio-select \
            file://config.json"
 
 S = "${WORKDIR}/app"
@@ -16,13 +17,15 @@ S = "${WORKDIR}/app"
 inherit qt6-cmake systemd features_check
 REQUIRED_DISTRO_FEATURES = "wayland opengl"
 
-DEPENDS += "qtbase qtdeclarative qtdeclarative-native qtwebengine"
+DEPENDS += "qtbase qtdeclarative qtdeclarative-native qtmultimedia"
 
 do_install:append() {
     install -D -m 0644 ${WORKDIR}/magic-mirror.service \
         ${D}${systemd_system_unitdir}/magic-mirror.service
     install -D -m 0644 ${WORKDIR}/magic-mirror-audio.service \
         ${D}${systemd_system_unitdir}/magic-mirror-audio.service
+    install -D -m 0755 ${WORKDIR}/magic-mirror-audio-select \
+        ${D}${libexecdir}/magic-mirror-audio-select
     install -D -m 0644 ${WORKDIR}/config.json \
         ${D}${sysconfdir}/magic-mirror/config.json
 }
@@ -36,9 +39,12 @@ RDEPENDS:${PN} += " \
     qtdeclarative-qmlplugins \
     qtwayland \
     qtwayland-plugins \
-    qtwebengine \
-    qtwebengine-qmlplugins \
+    qtmultimedia \
+    qtmultimedia-plugins \
+    qtmultimedia-qmlplugins \
+    mirror-yt-dlp \
     pulseaudio-server \
+    pulseaudio-misc \
     libssl \
     ca-certificates \
     fontconfig \

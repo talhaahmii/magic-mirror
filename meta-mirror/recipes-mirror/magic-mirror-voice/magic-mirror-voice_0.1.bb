@@ -28,6 +28,7 @@ RDEPENDS:${PN} += " \
     openwakeword-models \
     vosk-model-small-en-us \
     alsa-utils \
+    alsa-plugins-pulseaudio-conf \
     portaudio-v19 \
 "
 

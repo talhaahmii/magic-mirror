@@ -1,10 +1,11 @@
 import QtQuick
-import QtWebEngine
+import QtMultimedia
 
 Item {
     id: root
 
     required property string apiKey
+    property real unit: 20
 
     property string query
     property string statusText
@@ -13,15 +14,9 @@ Item {
     property var candidates: []
     property int candidateIndex: -1
     property int requestSerial: 0
-    property int bufferingEvents: 0
-
-    // The IFrame player needs an HTTP Referer to identify the embedding app
-    // (YouTube returns error 153 otherwise); loadHtml's base URL provides it.
-    readonly property string origin: "https://magic-mirror.local"
-    readonly property var unplayableErrors: [2, 5, 100, 101, 150, 152, 153]
 
     visible: active
-    anchors.fill: parent
+    implicitHeight: header.height + width * 9 / 16
 
     function decodeEntities(text) {
         return String(text)
@@ -45,14 +40,20 @@ Item {
         return qsTr("YouTube search failed (%1)").arg(request.status)
     }
 
+    function stopPlayback() {
+        resolver.cancel()
+        mediaPlayer.stop()
+        mediaPlayer.source = ""
+    }
+
     function play(search) {
         const serial = ++requestSerial
+        stopPlayback()
         query = search
         candidates = []
         candidateIndex = -1
         statusText = qsTr("Finding %1...").arg(search)
         active = true
-        player.url = "about:blank"
 
         if (!apiKey) {
             statusText = qsTr("Add a YouTube Data API key to config.json")
@@ -61,8 +62,7 @@ Item {
 
         const request = new XMLHttpRequest()
         const url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video"
-            + "&videoEmbeddable=true&videoSyndicated=true&maxResults=5"
-            + "&relevanceLanguage=en&regionCode=US&q="
+            + "&maxResults=5&relevanceLanguage=en&regionCode=US&q="
             + encodeURIComponent(search) + "&key=" + encodeURIComponent(apiKey)
         request.open("GET", url)
         request.onreadystatechange = function() {
@@ -102,170 +102,172 @@ Item {
     }
 
     function loadCandidate(index) {
+        mediaPlayer.stop()
+        mediaPlayer.source = ""
         if (index >= candidates.length) {
             candidateIndex = -1
             statusText = qsTr("No playable video found for %1").arg(query)
-            player.url = "about:blank"
             return
         }
 
         candidateIndex = index
-        bufferingEvents = 0
-        const candidate = candidates[index]
-        statusText = candidate.title
-        const html = '<!doctype html><html><head>'
-            + '<meta name="referrer" content="strict-origin-when-cross-origin">'
-            + '<style>html,body,#player,iframe{margin:0;width:100%;height:100%;border:0;background:#000}</style>'
-            + '</head><body><div id="player"></div><script>'
-            + 'window.mirrorPlaybackState=-1;window.mirrorPlayerError=0;window.mirrorPlayerReady=false;'
-            + 'window.mirrorDucked=' + (ducked ? 'true' : 'false') + ';'
-            + 'window.mirrorDownlink=(navigator.connection&&navigator.connection.downlink)||1;'
-            + 'window.mirrorQuality=window.mirrorDownlink>=1.5?"medium":"small";'
-            + 'window.mirrorCall=function(method,arg){var p=window.mirrorPlayer;'
-            + 'if(window.mirrorPlayerReady&&p&&typeof p[method]==="function")p[method](arg);};'
-            + 'window.mirrorSetDucked=function(ducked){window.mirrorDucked=ducked;'
-            + 'window.mirrorCall("setVolume",ducked?15:100);};'
-            + 'window.onYouTubeIframeAPIReady=function(){'
-            + 'window.mirrorPlayer=new YT.Player("player",{videoId:' + JSON.stringify(candidate.videoId)
-            + ',playerVars:{autoplay:1,controls:1,playsinline:1,enablejsapi:1,rel:0,hl:"en",cc_lang_pref:"en",'
-            + 'origin:' + JSON.stringify(origin) + ',widget_referrer:' + JSON.stringify(origin + "/")
-            + '},events:{onReady:function(event){window.mirrorPlayerReady=true;'
-            + 'event.target.setVolume(window.mirrorDucked?15:100);'
-            + 'event.target.setPlaybackQuality(window.mirrorQuality);event.target.playVideo();},'
-            + 'onStateChange:function(event){window.mirrorPlaybackState=event.data;'
-            + 'if(event.data===YT.PlayerState.PLAYING)event.target.setPlaybackQuality(window.mirrorQuality);'
-            + 'if(event.data===YT.PlayerState.BUFFERING)window.mirrorPlayerError=window.mirrorPlayerError||0;},'
-            + 'onError:function(event){window.mirrorPlayerError=event.data;}}});};'
-            + '</script><script src="https://www.youtube.com/iframe_api"></script></body></html>'
-        player.loadHtml(html, origin + "/")
+        statusText = qsTr("Loading %1...").arg(candidates[index].title)
+        resolver.resolve(candidates[index].videoId)
+    }
+
+    function tryNextCandidate(reason) {
+        if (candidateIndex < 0)
+            return
+        console.warn("YouTube video", candidates[candidateIndex].videoId, "cannot be played:", reason)
+        loadCandidate(candidateIndex + 1)
     }
 
     function pause() {
         if (active)
-            player.runJavaScript("window.mirrorCall && window.mirrorCall('pauseVideo');")
+            mediaPlayer.pause()
     }
 
     function resume() {
-        if (active)
-            player.runJavaScript("window.mirrorCall && window.mirrorCall('playVideo');")
-    }
-
-    function setDucked(value) {
-        ducked = value
-        if (active)
-            player.runJavaScript("window.mirrorSetDucked && window.mirrorSetDucked(" + value + ");")
+        if (active && mediaPlayer.source.toString() !== "")
+            mediaPlayer.play()
     }
 
     function duck() {
-        setDucked(true)
+        ducked = true
     }
 
     function restore() {
-        setDucked(false)
+        ducked = false
     }
 
     function close() {
         requestSerial++
+        stopPlayback()
         candidates = []
         candidateIndex = -1
-        player.url = "about:blank"
         active = false
     }
 
-    Rectangle {
-        anchors.fill: parent
-        color: "black"
-    }
+    YouTubeResolver {
+        id: resolver
 
-    WebEngineView {
-        id: player
-        anchors.fill: parent
-        backgroundColor: "black"
-        settings.playbackRequiresUserGesture: false
-    }
-
-    Timer {
-        interval: 1000
-        repeat: true
-        running: root.active && root.candidateIndex >= 0
-        onTriggered: {
-            const index = root.candidateIndex
-            // Re-apply the duck state each tick: a duck/restore call made while
-            // the page was still loading would otherwise be lost.
-            player.runJavaScript(
-                "if (window.mirrorSetDucked && window.mirrorDucked !== " + root.ducked + ")"
-                + " window.mirrorSetDucked(" + root.ducked + ");"
-                + "({ state: window.mirrorPlaybackState, error: window.mirrorPlayerError })",
-                function(result) {
-                    if (!result || index !== root.candidateIndex)
-                        return
-                    if (result.error && root.unplayableErrors.indexOf(result.error) >= 0) {
-                        console.warn("YouTube video", root.candidates[index].videoId,
-                                     "cannot be embedded, error", result.error)
-                        root.loadCandidate(index + 1)
-                    } else if (result.state === 3) {
-                        root.bufferingEvents++
-                        if (root.bufferingEvents >= 2) {
-                            player.runJavaScript(
-                                "var q=window.mirrorQuality;var levels=['medium','small'];"
-                                + "var i=levels.indexOf(q);window.mirrorQuality=levels[Math.min(i+1,levels.length-1)];"
-                                + "window.mirrorCall && window.mirrorCall('setPlaybackQuality',window.mirrorQuality);"
-                                + "window.mirrorQuality"
-                            )
-                            root.bufferingEvents = 0
-                            console.info("YouTube buffering; reducing playback quality")
-                        }
-                    } else if (result.state === 1) {
-                        root.bufferingEvents = 0
-                    } else if (result.state === 0) {
-                        root.close()
-                    }
-                })
+        onResolved: (videoId, url) => {
+            if (root.candidateIndex < 0 || root.candidates[root.candidateIndex].videoId !== videoId)
+                return
+            root.statusText = root.candidates[root.candidateIndex].title
+            mediaPlayer.source = url
+            mediaPlayer.play()
+        }
+        onFailed: (videoId, error, fatal) => {
+            if (root.candidateIndex < 0 || root.candidates[root.candidateIndex].videoId !== videoId)
+                return
+            if (fatal) {
+                root.candidateIndex = -1
+                root.statusText = error
+            } else {
+                root.tryNextCandidate(error)
+            }
         }
     }
 
-    Rectangle {
-        id: titleBar
+    MediaPlayer {
+        id: mediaPlayer
+        videoOutput: videoOutput
+        audioOutput: AudioOutput {
+            volume: root.ducked ? 0.15 : 1.0
+        }
+        onErrorOccurred: (error, errorString) => root.tryNextCandidate(errorString)
+        onMediaStatusChanged: {
+            if (mediaStatus === MediaPlayer.EndOfMedia)
+                root.close()
+        }
+    }
+
+    Item {
+        id: header
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 64
-        color: "#d9ffffff"
+        height: root.unit * 1.8
 
         Text {
             anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: 20
             anchors.right: closeButton.left
-            anchors.rightMargin: 20
-            color: "black"
+            anchors.rightMargin: root.unit * 0.5
+            anchors.verticalCenter: parent.verticalCenter
+            color: "#cccccc"
             elide: Text.ElideRight
-            font.pixelSize: 20
+            font.pixelSize: root.unit * 0.75
             textFormat: Text.PlainText
             text: root.statusText
         }
 
-        Rectangle {
+        Text {
             id: closeButton
-            width: 48
-            height: 48
-            radius: 4
-            color: "#111111"
             anchors.right: parent.right
-            anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-
-            Text {
-                anchors.centerIn: parent
-                color: "white"
-                font.pixelSize: 24
-                text: "\u00d7"
-            }
+            color: "#888888"
+            font.pixelSize: root.unit * 1.1
+            text: "\u00d7"
 
             MouseArea {
                 anchors.fill: parent
+                anchors.margins: -root.unit * 0.5
                 onClicked: root.close()
             }
+        }
+    }
+
+    Rectangle {
+        anchors.top: header.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        color: "black"
+
+        VideoOutput {
+            id: videoOutput
+            anchors.fill: parent
+            fillMode: VideoOutput.PreserveAspectFit
+        }
+
+        BusyIndicatorDots {
+            anchors.centerIn: parent
+            unit: root.unit
+            running: root.active && (resolver.busy
+                     || mediaPlayer.mediaStatus === MediaPlayer.LoadingMedia
+                     || mediaPlayer.mediaStatus === MediaPlayer.BufferingMedia
+                     || mediaPlayer.mediaStatus === MediaPlayer.StalledMedia)
+        }
+    }
+
+    component BusyIndicatorDots: Row {
+        id: dots
+
+        property real unit: 20
+        property bool running: false
+        property int phase: 0
+
+        visible: running
+        spacing: unit * 0.4
+
+        Repeater {
+            model: 3
+            Rectangle {
+                required property int index
+                width: dots.unit * 0.4
+                height: width
+                radius: width / 2
+                color: "white"
+                opacity: index === dots.phase ? 0.9 : 0.25
+            }
+        }
+
+        Timer {
+            interval: 400
+            repeat: true
+            running: dots.running
+            onTriggered: dots.phase = (dots.phase + 1) % 3
         }
     }
 }

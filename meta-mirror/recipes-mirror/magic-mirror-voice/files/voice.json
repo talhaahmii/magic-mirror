@@ -24,6 +24,6 @@
     "preferGeminiForPlay": true,
     "debugAudioPath": "/tmp/last-command.wav",
     "languageCode": "en-US",
-    "inputDevice": "USB Audio Device",
+    "inputDevice": "pulse",
     "outputDevice": "pulse"
 }

@@ -37,6 +37,7 @@ Window {
     }
 
     ComplimentWidget {
+        visible: !youtubePlayer.active
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -90,9 +91,16 @@ Window {
         }
     }
 
+    // Compact panel under the clock and weather, above the voice status line.
     YouTubePlayer {
         id: youtubePlayer
-        z: 10
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: root.unit * 1.5
+        anchors.bottomMargin: root.unit * 2
+        height: implicitHeight
+        unit: root.unit
         apiKey: root.config.youtubeApiKey
     }
 }
