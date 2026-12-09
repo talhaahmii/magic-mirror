@@ -43,8 +43,12 @@ do_install() {
     for wheel in ${S}/wheels/*.whl; do
         unzip -q "$wheel" -d ${D}${PYTHON_SITEPACKAGES_DIR}
     done
+
+    rm -f \
+        ${D}${PYTHON_SITEPACKAGES_DIR}/numpy/_core/lib/libnpymath.a \
+        ${D}${PYTHON_SITEPACKAGES_DIR}/numpy/random/lib/libnpyrandom.a
 }
 
-RDEPENDS:${PN} += "python3-core python3-modules portaudio-v19"
-INSANE_SKIP:${PN} += "already-stripped ldflags"
+RDEPENDS:${PN} += "python3-core python3-modules portaudio-v19 zlib"
+INSANE_SKIP:${PN} += "already-stripped ldflags file-rdeps"
 FILES:${PN} += "${PYTHON_SITEPACKAGES_DIR}"
