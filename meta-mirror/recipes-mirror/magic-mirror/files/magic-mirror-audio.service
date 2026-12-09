@@ -1,0 +1,18 @@
+[Unit]
+Description=Magic Mirror audio mixer
+After=sound.target weston.service
+
+[Service]
+User=weston
+Group=weston
+SupplementaryGroups=audio
+RuntimeDirectory=magic-mirror
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+Environment=XDG_RUNTIME_DIR=/run/magic-mirror
+ExecStart=/usr/bin/pulseaudio --daemonize=no --exit-idle-time=-1
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical.target

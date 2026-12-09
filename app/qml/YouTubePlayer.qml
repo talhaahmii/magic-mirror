@@ -120,8 +120,7 @@ Item {
             + 'window.mirrorPlaybackState=-1;window.mirrorPlayerError=0;window.mirrorPlayerReady=false;'
             + 'window.mirrorDucked=' + (ducked ? 'true' : 'false') + ';'
             + 'window.mirrorDownlink=(navigator.connection&&navigator.connection.downlink)||1;'
-            + 'window.mirrorQuality=window.mirrorDownlink>=8?"hd720":window.mirrorDownlink>=4?"large":'
-            + 'window.mirrorDownlink>=1.5?"medium":"small";'
+            + 'window.mirrorQuality=window.mirrorDownlink>=1.5?"medium":"small";'
             + 'window.mirrorCall=function(method,arg){var p=window.mirrorPlayer;'
             + 'if(window.mirrorPlayerReady&&p&&typeof p[method]==="function")p[method](arg);};'
             + 'window.mirrorSetDucked=function(ducked){window.mirrorDucked=ducked;'
@@ -208,7 +207,7 @@ Item {
                         root.bufferingEvents++
                         if (root.bufferingEvents >= 2) {
                             player.runJavaScript(
-                                "var q=window.mirrorQuality;var levels=['hd720','large','medium','small'];"
+                                "var q=window.mirrorQuality;var levels=['medium','small'];"
                                 + "var i=levels.indexOf(q);window.mirrorQuality=levels[Math.min(i+1,levels.length-1)];"
                                 + "window.mirrorCall && window.mirrorCall('setPlaybackQuality',window.mirrorQuality);"
                                 + "window.mirrorQuality"

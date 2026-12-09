@@ -1,7 +1,8 @@
 [Unit]
 Description=Magic Mirror UI
 Requires=weston.service
-After=weston.service network.target
+Wants=magic-mirror-audio.service
+After=weston.service magic-mirror-audio.service network.target
 
 [Service]
 User=weston

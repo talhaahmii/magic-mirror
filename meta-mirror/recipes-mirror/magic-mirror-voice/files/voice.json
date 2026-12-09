@@ -25,5 +25,5 @@
     "debugAudioPath": "/tmp/last-command.wav",
     "languageCode": "en-US",
     "inputDevice": "USB Audio Device",
-    "outputDevice": "Jabra SPEAK 510 USB"
+    "outputDevice": "pulse"
 }

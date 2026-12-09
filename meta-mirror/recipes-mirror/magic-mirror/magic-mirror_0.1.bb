@@ -8,6 +8,7 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/../../../:${THISDIR}/files:"
 
 SRC_URI = "file://app \
            file://magic-mirror.service \
+           file://magic-mirror-audio.service \
            file://config.json"
 
 S = "${WORKDIR}/app"
@@ -20,11 +21,13 @@ DEPENDS += "qtbase qtdeclarative qtdeclarative-native qtwebengine"
 do_install:append() {
     install -D -m 0644 ${WORKDIR}/magic-mirror.service \
         ${D}${systemd_system_unitdir}/magic-mirror.service
+    install -D -m 0644 ${WORKDIR}/magic-mirror-audio.service \
+        ${D}${systemd_system_unitdir}/magic-mirror-audio.service
     install -D -m 0644 ${WORKDIR}/config.json \
         ${D}${sysconfdir}/magic-mirror/config.json
 }
 
-SYSTEMD_SERVICE:${PN} = "magic-mirror.service"
+SYSTEMD_SERVICE:${PN} = "magic-mirror.service magic-mirror-audio.service"
 CONFFILES:${PN} = "${sysconfdir}/magic-mirror/config.json"
 
 RDEPENDS:${PN} += " \
@@ -35,6 +38,7 @@ RDEPENDS:${PN} += " \
     qtwayland-plugins \
     qtwebengine \
     qtwebengine-qmlplugins \
+    pulseaudio-server \
     libssl \
     ca-certificates \
     fontconfig \

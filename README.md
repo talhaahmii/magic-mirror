@@ -425,8 +425,9 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
 5. Review `geminiModel`, `geminiVoice`, `inputDevice`, and `outputDevice` in
    `/etc/magic-mirror/voice.json`. The bundled local Vosk model is enabled at
    `/usr/share/vosk/vosk-model-small-en-us-0.15`. Device values should be stable PortAudio
-   name substrings such as `USB Audio Device` or `Jabra SPEAK 510 USB`; numeric indexes work
-   but can change when USB devices are reordered.
+   name substrings such as `USB Audio Device`; numeric indexes work but can change when USB
+   devices are reordered. The default `pulse` output routes assistant speech through the
+   shared audio server so it can play alongside YouTube.
 6. Enable YouTube playback by creating a restricted YouTube Data API v3 key and setting
    `youtubeApiKey` in `/etc/magic-mirror/config.json`. The key is sent from the Pi to Google and
    should have a strict quota and API restriction.

@@ -12,6 +12,7 @@ IMAGE_FEATURES += "weston ssh-server-dropbear"
 IMAGE_INSTALL += " \
     magic-mirror \
     magic-mirror-voice \
+    pulseaudio-server \
     mirror-network \
     kernel-modules \
     ca-certificates \
