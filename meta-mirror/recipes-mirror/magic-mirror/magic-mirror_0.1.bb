@@ -10,6 +10,7 @@ SRC_URI = "file://app \
            file://magic-mirror.service \
            file://magic-mirror-audio.service \
            file://magic-mirror-audio-select \
+           file://magic-mirror-youtube-test.py \
            file://config.json"
 
 S = "${WORKDIR}/app"
@@ -26,6 +27,8 @@ do_install:append() {
         ${D}${systemd_system_unitdir}/magic-mirror-audio.service
     install -D -m 0755 ${WORKDIR}/magic-mirror-audio-select \
         ${D}${libexecdir}/magic-mirror-audio-select
+    install -D -m 0755 ${WORKDIR}/magic-mirror-youtube-test.py \
+        ${D}${bindir}/magic-mirror-youtube-test
     install -D -m 0644 ${WORKDIR}/config.json \
         ${D}${sysconfdir}/magic-mirror/config.json
 }
@@ -44,7 +47,9 @@ RDEPENDS:${PN} += " \
     qtmultimedia-qmlplugins \
     mirror-yt-dlp \
     pulseaudio-server \
-    pulseaudio-misc \
+    python3-requests \
+    python3-core \
+    python3-modules \
     libssl \
     ca-certificates \
     fontconfig \

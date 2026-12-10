@@ -16,7 +16,10 @@ do_compile() {
 
     python3 -m pip download \
         --dest ${S}/wheels \
+        --disable-pip-version-check \
         --only-binary=:all: \
+        --no-deps \
+        --require-hashes \
         --implementation cp \
         --python-version 3.12 \
         --abi cp312 \
@@ -24,32 +27,6 @@ do_compile() {
         --platform manylinux_2_17_aarch64 \
         --platform manylinux_2_28_aarch64 \
         --requirement ${WORKDIR}/requirements.txt
-
-    python3 -m pip download \
-        --dest ${S}/wheels \
-        --only-binary=:all: \
-        --no-deps \
-        --implementation cp \
-        --python-version 3.12 \
-        --abi cp312 \
-        --platform manylinux2014_aarch64 \
-        --platform manylinux_2_17_aarch64 \
-        --platform manylinux_2_28_aarch64 \
-        openwakeword==0.6.0
-
-    for package in \
-        certifi \
-        cffi \
-        cryptography \
-        idna \
-        pycparser \
-        requests \
-        setuptools \
-        tqdm \
-        urllib3 \
-        websockets; do
-        rm -f ${S}/wheels/${package}-*.whl
-    done
 }
 
 do_install() {
@@ -77,7 +54,10 @@ RDEPENDS:${PN} += " \
     python3-tqdm \
     python3-urllib3 \
     python3-websockets \
+    libgcc \
+    libgomp \
+    libstdc++ \
     zlib \
 "
-INSANE_SKIP:${PN} += "already-stripped ldflags file-rdeps"
+INSANE_SKIP:${PN} += "already-stripped ldflags"
 FILES:${PN} += "${PYTHON_SITEPACKAGES_DIR}"

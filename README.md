@@ -422,9 +422,10 @@ the conversational response and is not the same service as Google Assistant on a
    and offline local wake-word and command recognition require no Wi-Fi.
 3. For optional conversational Gemini responses, create a Gemini API key in Google AI Studio.
    Keep the key outside the repository; Gemini calls require Internet access when used.
-4. Copy the key to the Pi and store it as a root-readable secret:
+4. Create a service-owned state directory and store the key so only `weston` can read it:
 
 ```bash
+install -d -m 0700 -o weston -g weston /var/lib/magic-mirror
 printf '%s\n' 'YOUR_GEMINI_API_KEY' > /var/lib/magic-mirror/gemini-api-key
 chown weston:weston /var/lib/magic-mirror/gemini-api-key
 chmod 600 /var/lib/magic-mirror/gemini-api-key
@@ -441,8 +442,9 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
    `youtubeApiKey` in `/etc/magic-mirror/config.json`. The key is sent from the Pi to Google and
    should have a strict quota and API restriction. The API is only used for search; the video is
    resolved by `yt-dlp` (with the Deno runtime for YouTube's JavaScript challenges) and played
-   at up to 480p by Qt Multimedia in a panel below the clock and weather. YouTube changes often;
-   if playback stops working, update yt-dlp with
+   at up to 480p by Qt Multimedia in a panel below the clock and weather. The yt-dlp and yt-dlp-ejs
+   wheels are version-pinned and checksum-verified. To update them, deliberately change the
+   recipe version and checksums, then run
    `bitbake -c cleansstate mirror-yt-dlp && bitbake mirror-image` and reflash.
 7. Restart the services with `systemctl restart magic-mirror magic-mirror-voice`.
 8. Stop the voice service temporarily, then run `/usr/bin/magic-mirror-voice-test` as `weston` to
@@ -453,6 +455,14 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
 systemctl stop magic-mirror-voice
 sudo -u weston /usr/bin/magic-mirror-voice-test
 systemctl start magic-mirror-voice
+```
+
+On the Pi, the test emits a one-second 440 Hz speaker tone before recording. The voice test can
+also be rerun with `--skip-gemini` for audio/VAD checks without a network connection. To exercise
+the real YouTube search and yt-dlp resolution path, run:
+
+```bash
+/usr/bin/magic-mirror-youtube-test
 ```
 
 Supported commands include `play <title>` / `play <title> on YouTube`, `pause` / `pause video`,

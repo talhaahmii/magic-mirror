@@ -51,6 +51,23 @@ async def run(args):
     if not socket_path.exists():
         raise RuntimeError(f"Qt voice socket is unavailable: {socket_path}")
 
+    input_device = config.get("inputDevice")
+    output_device = config.get("outputDevice")
+    print(
+        f"Input selector: {input_device!r}; output selector: {output_device!r}",
+        flush=True,
+    )
+    if not args.skip_speaker:
+        print("Playing speaker test tone (440 Hz for 1 second)...", flush=True)
+        sample_rate = int(config["playbackSampleRate"])
+        samples = np.sin(
+            2.0 * np.pi * 440.0
+            * np.arange(sample_rate, dtype=np.float64) / sample_rate
+        )
+        tone = np.clip(samples * 3276, -32768, 32767).astype("<i2")
+        voice.play_audio(config, tone.tobytes())
+        print("If the tone was not audible, check the selected PulseAudio sink")
+
     recognizer = voice.LocalRecognizer(config)
     vad = voice.VoiceActivityDetector(config)
     gemini = voice.GeminiConversation(config)
@@ -127,6 +144,11 @@ def main():
         "--skip-gemini",
         action="store_true",
         help="run only microphone, VAD, Vosk, and Qt integration checks",
+    )
+    parser.add_argument(
+        "--skip-speaker",
+        action="store_true",
+        help="skip the 440 Hz speaker test tone",
     )
     args = parser.parse_args()
     try:
