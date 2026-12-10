@@ -14,6 +14,9 @@ RuntimeDirectoryPreserve=yes
 StateDirectory=magic-mirror
 StateDirectoryMode=0700
 UMask=0077
+MemoryHigh=450M
+MemoryMax=650M
+OOMScoreAdjust=-200
 Environment=LANG=C.UTF-8
 Environment=PYTHONUNBUFFERED=1
 Environment=XDG_RUNTIME_DIR=/run/magic-mirror

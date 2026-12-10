@@ -53,6 +53,8 @@ def main():
             "yt-dlp",
             "--no-playlist",
             "--no-warnings",
+            "--js-runtimes",
+            "quickjs:/usr/bin/qjs",
             "--socket-timeout",
             "15",
             "--format",

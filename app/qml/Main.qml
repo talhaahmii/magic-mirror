@@ -99,7 +99,7 @@ Window {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: root.unit * 1.5
-        anchors.bottomMargin: root.unit * 2
+        anchors.bottomMargin: root.unit * 4
         height: implicitHeight
         unit: root.unit
         apiKey: root.config.youtubeApiKey

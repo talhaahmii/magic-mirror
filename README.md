@@ -33,7 +33,7 @@ magic-mirror/
 │   │       ├── magic-mirror-audio.service   PulseAudio shared by UI and voice
 │   │       └── config.json
 │   ├── recipes-python/mirror-yt-dlp/    yt-dlp + challenge solver scripts
-│   ├── recipes-devtools/deno-bin/       Deno runtime used by yt-dlp
+│   ├── recipes-devtools/quickjs-ng/     Small JS runtime used by yt-dlp
 │   ├── recipes-qt/qt6/qtmultimedia_%.bbappend   FFmpeg-only media backend
 │   ├── recipes-graphics/wayland/
 │   │   ├── weston-init.bbappend
@@ -441,7 +441,7 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
 6. Enable YouTube playback by creating a restricted YouTube Data API v3 key and setting
    `youtubeApiKey` in `/etc/magic-mirror/config.json`. The key is sent from the Pi to Google and
    should have a strict quota and API restriction. The API is only used for search; the video is
-   resolved by `yt-dlp` (with the Deno runtime for YouTube's JavaScript challenges) and played
+   resolved by `yt-dlp` (with the QuickJS-NG runtime for YouTube's JavaScript challenges) and played
    at up to 480p by Qt Multimedia in a panel below the clock and weather. The yt-dlp and yt-dlp-ejs
    wheels are version-pinned and checksum-verified. To update them, deliberately change the
    recipe version and checksums, then run
@@ -452,6 +452,10 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
    verifies all 30 wheels during `do_fetch`; `do_compile` performs no package resolution or network
    access. Once the files are present in `DL_DIR`, the recipe builds offline from those checksummed
    inputs.
+
+   YouTube challenge solving uses QuickJS-NG rather than Deno to keep simultaneous video resolution
+   and voice recognition within the Pi 3's RAM budget. The voice service has a 450 MiB soft limit,
+   a 650 MiB hard limit, and is protected from the OOM killer relative to one-shot video helpers.
 7. Restart the services with `systemctl restart magic-mirror magic-mirror-voice`.
 8. Stop the voice service temporarily, then run `/usr/bin/magic-mirror-voice-test` as `weston` to
    test microphone capture, VAD, Vosk, persistent Gemini Live turns, function calls, and the Qt
@@ -493,7 +497,7 @@ restart the service, speak a command, and play the file back with
 ## App development
 
 **On a desktop with Qt ≥ 6.5** and the Qt Multimedia module (fastest loop; YouTube playback also
-needs `yt-dlp` and `deno` on `PATH`):
+needs `yt-dlp` and `qjs` on `PATH`):
 
 ```bash
 cmake -S app -B app/build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64

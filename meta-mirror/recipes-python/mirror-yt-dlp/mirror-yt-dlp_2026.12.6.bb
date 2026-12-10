@@ -1,4 +1,4 @@
-SUMMARY = "Pinned yt-dlp release with its YouTube challenge solver scripts"
+SUMMARY = "Pinned yt-dlp release with its lightweight QuickJS challenge solver"
 HOMEPAGE = "https://github.com/yt-dlp/yt-dlp"
 LICENSE = "Unlicense"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Unlicense;md5=7246f848faa4e9c9fc0ea91122d6e680"
@@ -38,7 +38,7 @@ EOF
 }
 
 RDEPENDS:${PN} += " \
-    deno-bin \
+    quickjs-ng \
     python3-certifi \
     python3-core \
     python3-modules \

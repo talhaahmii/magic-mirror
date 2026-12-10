@@ -45,6 +45,7 @@ void YouTubeResolver::resolve(const QString &videoId)
     process->setArguments({
         QStringLiteral("--no-playlist"),
         QStringLiteral("--no-warnings"),
+        QStringLiteral("--js-runtimes"), QStringLiteral("quickjs:/usr/bin/qjs"),
         QStringLiteral("--socket-timeout"), QStringLiteral("15"),
         QStringLiteral("--format"), QString::fromLatin1(FormatSelector),
         QStringLiteral("--get-url"),
