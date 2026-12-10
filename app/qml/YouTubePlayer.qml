@@ -41,6 +41,7 @@ Item {
     }
 
     function stopPlayback() {
+        playbackStartTimer.stop()
         resolver.cancel()
         mediaPlayer.stop()
         mediaPlayer.source = ""
@@ -154,9 +155,10 @@ Item {
         onResolved: (videoId, url) => {
             if (root.candidateIndex < 0 || root.candidates[root.candidateIndex].videoId !== videoId)
                 return
-            root.statusText = root.candidates[root.candidateIndex].title
+            root.statusText = qsTr("Starting %1...").arg(root.candidates[root.candidateIndex].title)
             mediaPlayer.source = url
             mediaPlayer.play()
+            playbackStartTimer.restart()
         }
         onFailed: (videoId, error, fatal) => {
             if (root.candidateIndex < 0 || root.candidates[root.candidateIndex].videoId !== videoId)
@@ -176,10 +178,37 @@ Item {
         audioOutput: AudioOutput {
             volume: root.ducked ? 0.15 : 1.0
         }
-        onErrorOccurred: (error, errorString) => root.tryNextCandidate(errorString)
+        onErrorOccurred: (error, errorString) => {
+            playbackStartTimer.stop()
+            root.tryNextCandidate(qsTr("media error %1: %2").arg(error).arg(errorString))
+        }
         onMediaStatusChanged: {
-            if (mediaStatus === MediaPlayer.EndOfMedia)
+            if (mediaStatus === MediaPlayer.BufferedMedia) {
+                playbackStartTimer.stop()
+                root.statusText = root.candidateIndex >= 0
+                    ? root.candidates[root.candidateIndex].title
+                    : root.statusText
+            } else if (mediaStatus === MediaPlayer.LoadedMedia
+                    && playbackState === MediaPlayer.PlayingState) {
+                playbackStartTimer.stop()
+                root.statusText = root.candidates[root.candidateIndex].title
+            } else if (mediaStatus === MediaPlayer.InvalidMedia) {
+                playbackStartTimer.stop()
+                root.tryNextCandidate(qsTr("invalid or unsupported media"))
+            } else if (mediaStatus === MediaPlayer.EndOfMedia) {
                 root.close()
+            }
+        }
+    }
+
+    Timer {
+        id: playbackStartTimer
+        interval: 30000
+        repeat: false
+        onTriggered: {
+            const state = "playback start timed out (status "
+                + mediaPlayer.mediaStatus + ", error " + mediaPlayer.error + ")"
+            root.tryNextCandidate(state)
         }
     }
 

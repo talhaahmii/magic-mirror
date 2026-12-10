@@ -45,6 +45,17 @@ RDEPENDS:${PN} += " \
     qtmultimedia \
     qtmultimedia-plugins \
     qtmultimedia-qmlplugins \
+    gstreamer1.0-plugins-base-audioconvert \
+    gstreamer1.0-plugins-base-audioresample \
+    gstreamer1.0-plugins-base-playback \
+    gstreamer1.0-plugins-base-videoconvert \
+    gstreamer1.0-plugins-base-videoscale \
+    gstreamer1.0-plugins-base-volume \
+    gstreamer1.0-plugins-good-isomp4 \
+    gstreamer1.0-plugins-good-pulseaudio \
+    gstreamer1.0-plugins-good-soup \
+    gstreamer1.0-plugins-good-typefindfunctions \
+    gstreamer1.0-libav \
     mirror-yt-dlp \
     pulseaudio-server \
     python3-requests \

@@ -7,7 +7,7 @@
 
 class QProcess;
 
-// Turns a YouTube video id into a directly playable stream URL with yt-dlp.
+// Resolves a progressive YouTube MP4 URL for live GStreamer playback.
 class YouTubeResolver : public QObject
 {
     Q_OBJECT
@@ -30,6 +30,7 @@ signals:
 
 private:
     void finish(const QString &videoId, const QUrl &url, const QString &error, bool fatal);
+    void stopProcess();
 
     QProcess *m_process = nullptr;
     QTimer m_timeout;

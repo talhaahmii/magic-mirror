@@ -7,14 +7,13 @@
 Q_LOGGING_CATEGORY(lcYouTube, "mirror.youtube")
 
 namespace {
-constexpr int ResolveTimeoutMs = 60000;
+constexpr int ResolveTimeoutMs = 30000;
 
 // Single-file streams with audio and video muxed together, capped at 480p so
 // a Pi 3 can decode them in software. Format 18 is YouTube's 360p H.264/AAC MP4.
 constexpr auto FormatSelector =
     "18"
-    "/best[height<=480][vcodec^=avc1][acodec!=none]"
-    "/best[height<=480][vcodec!=none][acodec!=none]";
+    "/best[height<=480][ext=mp4][vcodec^=avc1][acodec!=none]";
 }
 
 YouTubeResolver::YouTubeResolver(QObject *parent)
@@ -66,6 +65,7 @@ void YouTubeResolver::resolve(const QString &videoId)
         const QUrl url(output.section(QLatin1Char('\n'), 0, 0).trimmed());
         if (status == QProcess::NormalExit && exitCode == 0 && url.isValid()
             && url.scheme().startsWith(QLatin1String("http"))) {
+            qCInfo(lcYouTube) << "yt-dlp resolved a stream URL for" << videoId;
             finish(videoId, url, QString(), false);
         } else {
             QString error = errors.section(QLatin1Char('\n'), -1).trimmed();
@@ -89,24 +89,29 @@ void YouTubeResolver::resolve(const QString &videoId)
 
 void YouTubeResolver::cancel()
 {
-    if (!m_process)
-        return;
-    m_timeout.stop();
-    QProcess *process = m_process;
-    m_process = nullptr;
-    process->disconnect(this);
-    if (process->state() != QProcess::NotRunning) {
-        connect(process, &QProcess::finished, process, &QObject::deleteLater);
-        process->kill();
-    } else {
-        process->deleteLater();
+    stopProcess();
+}
+
+void YouTubeResolver::stopProcess()
+{
+    if (m_process) {
+        m_timeout.stop();
+        QProcess *process = m_process;
+        m_process = nullptr;
+        process->disconnect(this);
+        if (process->state() != QProcess::NotRunning) {
+            connect(process, &QProcess::finished, process, &QObject::deleteLater);
+            process->kill();
+        } else {
+            process->deleteLater();
+        }
+        emit busyChanged();
     }
-    emit busyChanged();
 }
 
 void YouTubeResolver::finish(const QString &videoId, const QUrl &url, const QString &error, bool fatal)
 {
-    cancel();
+    stopProcess();
     if (url.isValid()) {
         qCInfo(lcYouTube) << "Resolved" << videoId;
         emit resolved(videoId, url);

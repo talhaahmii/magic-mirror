@@ -34,7 +34,7 @@ magic-mirror/
 │   │       └── config.json
 │   ├── recipes-python/mirror-yt-dlp/    yt-dlp + challenge solver scripts
 │   ├── recipes-devtools/quickjs-ng/     Small JS runtime used by yt-dlp
-│   ├── recipes-qt/qt6/qtmultimedia_%.bbappend   FFmpeg-only media backend
+│   ├── recipes-qt/qt6/qtmultimedia_%.bbappend   GStreamer live media backend
 │   ├── recipes-graphics/wayland/
 │   │   ├── weston-init.bbappend
 │   │   └── weston-init/weston.ini       kiosk display config
@@ -70,7 +70,7 @@ magic-mirror/
 | Init         | systemd, systemd-networkd, wpa_supplicant                 |
 | Display      | Weston `kiosk-shell.so` + Qt `wayland` QPA                |
 | Weather      | [Open-Meteo](https://open-meteo.com) (no API key needed)  |
-| Video        | Qt Multimedia (FFmpeg backend) + yt-dlp, no web browser   |
+| Video        | Qt Multimedia (GStreamer backend) + yt-dlp, no web browser |
 | Audio        | PulseAudio shared by the UI and the voice assistant       |
 
 ## Supported boards
@@ -441,8 +441,9 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
 6. Enable YouTube playback by creating a restricted YouTube Data API v3 key and setting
    `youtubeApiKey` in `/etc/magic-mirror/config.json`. The key is sent from the Pi to Google and
    should have a strict quota and API restriction. The API is only used for search; the video is
-   resolved by `yt-dlp` (with the QuickJS-NG runtime for YouTube's JavaScript challenges) and played
-   at up to 480p by Qt Multimedia in a panel below the clock and weather. The yt-dlp and yt-dlp-ejs
+   resolved by `yt-dlp` (with the QuickJS-NG runtime for YouTube's JavaScript challenges) and
+   streamed live at up to 480p by Qt Multimedia/GStreamer in a panel below the clock and weather.
+   Playback begins after only the initial network buffer. The yt-dlp and yt-dlp-ejs
    wheels are version-pinned and checksum-verified. To update them, deliberately change the
    recipe version and checksums, then run
    `bitbake -c cleansstate mirror-yt-dlp && bitbake mirror-image` and reflash.

@@ -8,8 +8,7 @@ import requests
 
 FORMAT_SELECTOR = (
     "18"
-    "/best[height<=480][vcodec^=avc1][acodec!=none]"
-    "/best[height<=480][vcodec!=none][acodec!=none]"
+    "/best[height<=480][ext=mp4][vcodec^=avc1][acodec!=none]"
 )
 
 
@@ -63,15 +62,20 @@ def main():
             "--",
             f"https://www.youtube.com/watch?v={video_id}",
         ],
-        check=True,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=30,
     )
+    if result.stderr:
+        print(result.stderr, flush=True)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"yt-dlp resolution failed with exit code {result.returncode}"
+        )
     stream_url = result.stdout.splitlines()[0].strip() if result.stdout else ""
     if not stream_url.startswith(("https://", "http://")):
-        raise RuntimeError("yt-dlp did not return a playable HTTP stream URL")
-    print("yt-dlp resolution passed", flush=True)
+        raise RuntimeError("yt-dlp did not return a playable stream URL")
+    print("yt-dlp live stream resolution passed", flush=True)
 
 
 if __name__ == "__main__":

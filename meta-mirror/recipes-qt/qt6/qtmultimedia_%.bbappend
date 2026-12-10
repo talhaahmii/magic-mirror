@@ -1,4 +1,3 @@
-# Video playback uses the FFmpeg backend only. GStreamer and Quick3D spatial
-# audio are not needed and add a lot of build time.
-PACKAGECONFIG = "ffmpeg pulseaudio qml"
-QT_DEFAULT_MEDIA_BACKEND = "ffmpeg"
+# GStreamer's playbin is used for live progressive MP4 playback.
+PACKAGECONFIG = "gstreamer pulseaudio qml"
+QT_DEFAULT_MEDIA_BACKEND = "gstreamer"
