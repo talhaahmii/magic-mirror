@@ -3,6 +3,7 @@
 SRC_URI += " \
     https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl;name=annotated-types;unpack=0 \
     https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl;name=anyio;unpack=0 \
+    https://files.pythonhosted.org/packages/a4/42/3b121b42b114919ffc6195a81c1c7065a465f62f46477fbdb87a07699e51/cloudpickle-3.1.3-py3-none-any.whl;name=cloudpickle;unpack=0 \
     https://files.pythonhosted.org/packages/12/b3/231ffd4ab1fc9d679809f356cebee130ac7daa00d6d6f3206dd4fd137e9e/distro-1.9.0-py3-none-any.whl;name=distro;unpack=0 \
     https://files.pythonhosted.org/packages/e8/2d/d2a548598be01649e2d46231d151a6c56d10b964d94043a335ae56ea2d92/flatbuffers-25.12.19-py2.py3-none-any.whl;name=flatbuffers;unpack=0 \
     https://files.pythonhosted.org/packages/7d/7b/6583b9f46ac3b9f359445d5ce1fee773ed4ed106acb098743cf6f19561a9/google_auth-2.63.4-py3-none-any.whl;name=google-auth;unpack=0 \
@@ -34,6 +35,7 @@ SRC_URI += " \
 
 SRC_URI[annotated-types.sha256sum] = "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
 SRC_URI[anyio.sha256sum] = "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+SRC_URI[cloudpickle.sha256sum] = "1654f4f18e416447210a63c5c25a135d65a292156aa5fa519dfa4baf7726dddb"
 SRC_URI[distro.sha256sum] = "7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2"
 SRC_URI[flatbuffers.sha256sum] = "7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4"
 SRC_URI[google-auth.sha256sum] = "9d8b9b1601b836645c6a98d64a04bfff435025753574f83d4bce9f228a8c0a62"

@@ -449,7 +449,7 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
 
    The voice Python wheels are also fixed artifacts in
    `meta-mirror/recipes-python/magic-mirror-voice-python/wheel-sources.inc`. BitBake downloads and
-   verifies all 29 wheels during `do_fetch`; `do_compile` performs no package resolution or network
+   verifies all 30 wheels during `do_fetch`; `do_compile` performs no package resolution or network
    access. Once the files are present in `DL_DIR`, the recipe builds offline from those checksummed
    inputs.
 7. Restart the services with `systemctl restart magic-mirror magic-mirror-voice`.
