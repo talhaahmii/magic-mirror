@@ -43,5 +43,7 @@ RDEPENDS:${PN} += " \
     libstdc++ \
     zlib \
 "
-INSANE_SKIP:${PN} += "already-stripped ldflags"
+# SciPy/scikit-learn wheels include private, hash-named shared libraries in
+# their package-local .libs directories, so OE cannot resolve their SONAMEs.
+INSANE_SKIP:${PN} += "already-stripped ldflags file-rdeps"
 FILES:${PN} += "${PYTHON_SITEPACKAGES_DIR}"
