@@ -1,37 +1,21 @@
 SUMMARY = "Python dependency bundle for Magic Mirror voice control"
 LICENSE = "CLOSED"
 
-SRC_URI = "file://requirements.txt"
+require wheel-sources.inc
+
 S = "${WORKDIR}"
 
 inherit python3-dir
 
-DEPENDS = "python3-native python3-pip-native unzip-native"
+DEPENDS = "unzip-native"
 COMPATIBLE_HOST = "aarch64.*-linux"
 
-do_compile[network] = "1"
-do_compile() {
-    rm -rf ${S}/wheels
-    install -d ${S}/wheels
-
-    python3 -m pip download \
-        --dest ${S}/wheels \
-        --disable-pip-version-check \
-        --only-binary=:all: \
-        --no-deps \
-        --require-hashes \
-        --implementation cp \
-        --python-version 3.12 \
-        --abi cp312 \
-        --platform manylinux2014_aarch64 \
-        --platform manylinux_2_17_aarch64 \
-        --platform manylinux_2_28_aarch64 \
-        --requirement ${WORKDIR}/requirements.txt
-}
+do_configure[noexec] = "1"
+do_compile[noexec] = "1"
 
 do_install() {
     install -d ${D}${PYTHON_SITEPACKAGES_DIR}
-    for wheel in ${S}/wheels/*.whl; do
+    for wheel in ${WORKDIR}/*.whl; do
         unzip -q "$wheel" -d ${D}${PYTHON_SITEPACKAGES_DIR}
     done
 

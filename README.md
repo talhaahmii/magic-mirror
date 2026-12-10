@@ -446,6 +446,12 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
    wheels are version-pinned and checksum-verified. To update them, deliberately change the
    recipe version and checksums, then run
    `bitbake -c cleansstate mirror-yt-dlp && bitbake mirror-image` and reflash.
+
+   The voice Python wheels are also fixed artifacts in
+   `meta-mirror/recipes-python/magic-mirror-voice-python/wheel-sources.inc`. BitBake downloads and
+   verifies all 29 wheels during `do_fetch`; `do_compile` performs no package resolution or network
+   access. Once the files are present in `DL_DIR`, the recipe builds offline from those checksummed
+   inputs.
 7. Restart the services with `systemctl restart magic-mirror magic-mirror-voice`.
 8. Stop the voice service temporarily, then run `/usr/bin/magic-mirror-voice-test` as `weston` to
    test microphone capture, VAD, Vosk, persistent Gemini Live turns, function calls, and the Qt
