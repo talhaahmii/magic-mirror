@@ -18,7 +18,15 @@ S = "${WORKDIR}/app"
 inherit qt6-cmake systemd features_check
 REQUIRED_DISTRO_FEATURES = "wayland opengl"
 
-DEPENDS += "qtbase qtdeclarative qtdeclarative-native qtmultimedia"
+DEPENDS += " \
+    qtbase \
+    qtdeclarative \
+    qtdeclarative-native \
+    qtmultimedia \
+    gstreamer1.0-plugins-base \
+    gstreamer1.0-plugins-good \
+    gstreamer1.0-libav \
+"
 
 do_install:append() {
     install -D -m 0644 ${WORKDIR}/magic-mirror.service \
@@ -45,16 +53,8 @@ RDEPENDS:${PN} += " \
     qtmultimedia \
     qtmultimedia-plugins \
     qtmultimedia-qmlplugins \
-    gstreamer1.0-plugins-base-audioconvert \
-    gstreamer1.0-plugins-base-audioresample \
-    gstreamer1.0-plugins-base-playback \
-    gstreamer1.0-plugins-base-videoconvert \
-    gstreamer1.0-plugins-base-videoscale \
-    gstreamer1.0-plugins-base-volume \
-    gstreamer1.0-plugins-good-isomp4 \
-    gstreamer1.0-plugins-good-pulseaudio \
-    gstreamer1.0-plugins-good-soup \
-    gstreamer1.0-plugins-good-typefindfunctions \
+    gstreamer1.0-plugins-base-meta \
+    gstreamer1.0-plugins-good-meta \
     gstreamer1.0-libav \
     mirror-yt-dlp \
     pulseaudio-server \
