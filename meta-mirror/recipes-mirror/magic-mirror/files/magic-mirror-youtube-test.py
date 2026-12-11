@@ -54,6 +54,8 @@ def main():
             "--no-warnings",
             "--js-runtimes",
             "quickjs:/usr/bin/qjs",
+            "--extractor-args",
+            "youtube:player_client=tv",
             "--socket-timeout",
             "15",
             "--format",
@@ -64,7 +66,7 @@ def main():
         ],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=90,
     )
     if result.stderr:
         print(result.stderr, flush=True)

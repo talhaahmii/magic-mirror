@@ -7,7 +7,7 @@
 Q_LOGGING_CATEGORY(lcYouTube, "mirror.youtube")
 
 namespace {
-constexpr int ResolveTimeoutMs = 30000;
+constexpr int ResolveTimeoutMs = 90000;
 
 // Single-file streams with audio and video muxed together, capped at 480p so
 // a Pi 3 can decode them in software. Format 18 is YouTube's 360p H.264/AAC MP4.
@@ -45,6 +45,7 @@ void YouTubeResolver::resolve(const QString &videoId)
         QStringLiteral("--no-playlist"),
         QStringLiteral("--no-warnings"),
         QStringLiteral("--js-runtimes"), QStringLiteral("quickjs:/usr/bin/qjs"),
+        QStringLiteral("--extractor-args"), QStringLiteral("youtube:player_client=tv"),
         QStringLiteral("--socket-timeout"), QStringLiteral("15"),
         QStringLiteral("--format"), QString::fromLatin1(FormatSelector),
         QStringLiteral("--get-url"),
@@ -78,7 +79,7 @@ void YouTubeResolver::resolve(const QString &videoId)
     m_timeout.disconnect(this);
     connect(&m_timeout, &QTimer::timeout, this, [this, process, videoId] {
         if (process == m_process)
-            finish(videoId, QUrl(), QStringLiteral("Timed out resolving the video"), false);
+            finish(videoId, QUrl(), QStringLiteral("Timed out resolving after 90 seconds"), false);
     });
 
     qCInfo(lcYouTube) << "Resolving" << videoId;
