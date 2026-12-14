@@ -824,7 +824,13 @@ async def capture_after_wake(
     chunks = [pre_roll]
     recorded_frames = len(pre_roll) // 2
     capture_start_frames = recorded_frames
-    speech_detected = False
+    pre_roll_vad_bytes = (
+        int(float(config.get("preRollVadSeconds", 0.5)) * sample_rate) * 2
+    )
+    pre_roll_vad_audio = pre_roll[-pre_roll_vad_bytes:]
+    speech_detected = bool(pre_roll_vad_audio) and vad.is_speech(pre_roll_vad_audio)
+    if speech_detected:
+        print("Speech detected in wake-word pre-roll", file=sys.stderr, flush=True)
     silence_duration = 0.0
 
     if initial_silence_seconds is None:

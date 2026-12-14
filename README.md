@@ -414,9 +414,10 @@ the conversational response and is not the same service as Google Assistant on a
    and offline local wake-word and command recognition require no Wi-Fi.
 3. For optional conversational Gemini responses, create a Gemini API key in Google AI Studio.
    Keep the key outside the repository; Gemini calls require Internet access when used.
-4. Copy the key to the Pi and store it as a root-readable secret:
+4. Create a service-owned state directory and store the key so only `weston` can read it:
 
 ```bash
+install -d -m 0700 -o weston -g weston /var/lib/magic-mirror
 printf '%s\n' 'YOUR_GEMINI_API_KEY' > /var/lib/magic-mirror/gemini-api-key
 chown weston:weston /var/lib/magic-mirror/gemini-api-key
 chmod 600 /var/lib/magic-mirror/gemini-api-key
@@ -427,7 +428,9 @@ chmod 600 /var/lib/magic-mirror/gemini-api-key
    `/usr/share/vosk/vosk-model-small-en-us-0.15`. Device values should be stable PortAudio
    name substrings such as `USB Audio Device`; numeric indexes work but can change when USB
    devices are reordered. The default `pulse` output routes assistant speech through the
-   shared audio server so it can play alongside YouTube.
+   shared audio server so it can play alongside YouTube. Both the mirror and voice services
+   explicitly use `/run/magic-mirror/pulse/native`; if it is unavailable, check
+   `systemctl status magic-mirror-audio` before testing playback.
 6. Enable YouTube playback by creating a restricted YouTube Data API v3 key and setting
    `youtubeApiKey` in `/etc/magic-mirror/config.json`. The key is sent from the Pi to Google and
    should have a strict quota and API restriction.
@@ -447,8 +450,8 @@ Supported commands include `play <title>` / `play <title> on YouTube`, `pause` /
 such as "please" or "can you" are ignored, and the wake word is removed even when it is misheard
 (for example "hey travis"). A command can follow the wake word in the same breath. These commands
 are handled locally when Vosk recognizes them; other utterances use Gemini. If an embedded video is
-blocked by its owner, the player automatically tries the next search result. A successful Gemini
-answer opens a five-second follow-up window, so
+blocked by its owner or remains stalled for 20 seconds, the player automatically tries the next
+search result. A successful Gemini answer opens a five-second follow-up window, so
 another utterance can continue the session without repeating the wake word. Check voice logs with
 `journalctl -u magic-mirror-voice -f`. Protect the API key; anyone with it can consume your quota.
 

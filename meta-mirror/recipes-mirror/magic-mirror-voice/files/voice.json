@@ -13,6 +13,7 @@
     "outputSampleRate": 48000,
     "audioBlockSize": 1280,
     "preRollSeconds": 1.2,
+    "preRollVadSeconds": 0.5,
     "vadAggressiveness": 2,
     "vadSpeechFrameFraction": 0.25,
     "initialSilenceSeconds": 2.5,

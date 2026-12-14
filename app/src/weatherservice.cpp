@@ -63,13 +63,24 @@ void WeatherService::handleReply(QNetworkReply *reply)
     }
 
     const QJsonObject daily = root.value("daily").toObject();
+    const QJsonArray maxTemperatures = daily.value("temperature_2m_max").toArray();
+    const QJsonArray minTemperatures = daily.value("temperature_2m_min").toArray();
+    const auto firstNumber = [](const QJsonArray &values) {
+        return !values.isEmpty() && values.first().isDouble();
+    };
+    if (!firstNumber(maxTemperatures) || !firstNumber(minTemperatures)) {
+        setError(QStringLiteral("Incomplete daily weather response"));
+        m_timer.start(RetryIntervalMs);
+        return;
+    }
+
     m_temperature = current.value("temperature_2m").toDouble();
     m_apparentTemperature = current.value("apparent_temperature").toDouble();
     m_weatherCode = current.value("weather_code").toInt(-1);
     m_windSpeed = current.value("wind_speed_10m").toDouble();
     m_isDay = current.value("is_day").toInt(1) == 1;
-    m_temperatureMax = daily.value("temperature_2m_max").toArray().at(0).toDouble();
-    m_temperatureMin = daily.value("temperature_2m_min").toArray().at(0).toDouble();
+    m_temperatureMax = maxTemperatures.first().toDouble();
+    m_temperatureMin = minTemperatures.first().toDouble();
     m_lastUpdated = QDateTime::currentDateTime();
     m_valid = true;
 

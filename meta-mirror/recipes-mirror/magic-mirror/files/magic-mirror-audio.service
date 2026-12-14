@@ -11,6 +11,7 @@ RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
 Environment=XDG_RUNTIME_DIR=/run/magic-mirror
 ExecStart=/usr/bin/pulseaudio --daemonize=no --exit-idle-time=-1
+ExecStartPost=/bin/sh -c 'i=0; while [ "$i" -lt 40 ]; do [ -S /run/magic-mirror/pulse/native ] && exit 0; i=$((i + 1)); sleep 0.25; done; exit 1'
 Restart=on-failure
 RestartSec=3
 

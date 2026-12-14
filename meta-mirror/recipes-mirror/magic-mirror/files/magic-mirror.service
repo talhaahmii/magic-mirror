@@ -11,6 +11,8 @@ RuntimeDirectory=magic-mirror
 RuntimeDirectoryPreserve=yes
 Environment=XDG_RUNTIME_DIR=/run/magic-mirror
 Environment=WAYLAND_DISPLAY=/run/wayland-0
+Environment=PULSE_SERVER=unix:/run/magic-mirror/pulse/native
+Environment=PULSE_LATENCY_MSEC=60
 Environment=LANG=C.UTF-8
 Environment=QT_QPA_PLATFORM=wayland
 Environment=QT_WAYLAND_DISABLE_WINDOWDECORATION=1

@@ -14,6 +14,8 @@ Item {
     property int candidateIndex: -1
     property int requestSerial: 0
     property int bufferingEvents: 0
+    property int stalledSeconds: 0
+    property real lastPlaybackTime: -1
 
     // The IFrame player needs an HTTP Referer to identify the embedding app
     // (YouTube returns error 153 otherwise); loadHtml's base URL provides it.
@@ -50,6 +52,8 @@ Item {
         query = search
         candidates = []
         candidateIndex = -1
+        stalledSeconds = 0
+        lastPlaybackTime = -1
         statusText = qsTr("Finding %1...").arg(search)
         active = true
         player.url = "about:blank"
@@ -60,6 +64,7 @@ Item {
         }
 
         const request = new XMLHttpRequest()
+        request.timeout = 15000
         const url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video"
             + "&videoEmbeddable=true&videoSyndicated=true&maxResults=5"
             + "&relevanceLanguage=en&regionCode=US&q="
@@ -98,6 +103,10 @@ Item {
             candidates = found
             loadCandidate(0)
         }
+        request.ontimeout = function() {
+            if (serial === root.requestSerial && root.active)
+                statusText = qsTr("YouTube search timed out")
+        }
         request.send()
     }
 
@@ -111,6 +120,8 @@ Item {
 
         candidateIndex = index
         bufferingEvents = 0
+        stalledSeconds = 0
+        lastPlaybackTime = -1
         const candidate = candidates[index]
         statusText = candidate.title
         const html = '<!doctype html><html><head>'
@@ -119,15 +130,14 @@ Item {
             + '</head><body><div id="player"></div><script>'
             + 'window.mirrorPlaybackState=-1;window.mirrorPlayerError=0;window.mirrorPlayerReady=false;'
             + 'window.mirrorDucked=' + (ducked ? 'true' : 'false') + ';'
-            + 'window.mirrorDownlink=(navigator.connection&&navigator.connection.downlink)||1;'
-            + 'window.mirrorQuality=window.mirrorDownlink>=1.5?"medium":"small";'
+            + 'window.mirrorQuality="small";'
             + 'window.mirrorCall=function(method,arg){var p=window.mirrorPlayer;'
             + 'if(window.mirrorPlayerReady&&p&&typeof p[method]==="function")p[method](arg);};'
             + 'window.mirrorSetDucked=function(ducked){window.mirrorDucked=ducked;'
             + 'window.mirrorCall("setVolume",ducked?15:100);};'
             + 'window.onYouTubeIframeAPIReady=function(){'
             + 'window.mirrorPlayer=new YT.Player("player",{videoId:' + JSON.stringify(candidate.videoId)
-            + ',playerVars:{autoplay:1,controls:1,playsinline:1,enablejsapi:1,rel:0,hl:"en",cc_lang_pref:"en",'
+            + ',playerVars:{autoplay:1,controls:1,playsinline:1,enablejsapi:1,rel:0,vq:"small",hl:"en",cc_lang_pref:"en",'
             + 'origin:' + JSON.stringify(origin) + ',widget_referrer:' + JSON.stringify(origin + "/")
             + '},events:{onReady:function(event){window.mirrorPlayerReady=true;'
             + 'event.target.setVolume(window.mirrorDucked?15:100);'
@@ -168,6 +178,8 @@ Item {
         requestSerial++
         candidates = []
         candidateIndex = -1
+        stalledSeconds = 0
+        lastPlaybackTime = -1
         player.url = "about:blank"
         active = false
     }
@@ -181,6 +193,7 @@ Item {
         id: player
         anchors.fill: parent
         backgroundColor: "black"
+        audioMuted: false
         settings.playbackRequiresUserGesture: false
     }
 
@@ -190,12 +203,16 @@ Item {
         running: root.active && root.candidateIndex >= 0
         onTriggered: {
             const index = root.candidateIndex
+            root.stalledSeconds++
             // Re-apply the duck state each tick: a duck/restore call made while
             // the page was still loading would otherwise be lost.
             player.runJavaScript(
                 "if (window.mirrorSetDucked && window.mirrorDucked !== " + root.ducked + ")"
                 + " window.mirrorSetDucked(" + root.ducked + ");"
-                + "({ state: window.mirrorPlaybackState, error: window.mirrorPlayerError })",
+                + "({ state: window.mirrorPlaybackState, error: window.mirrorPlayerError,"
+                + " ready: window.mirrorPlayerReady,"
+                + " time: window.mirrorPlayer && window.mirrorPlayer.getCurrentTime"
+                + " ? window.mirrorPlayer.getCurrentTime() : -1 })",
                 function(result) {
                     if (!result || index !== root.candidateIndex)
                         return
@@ -205,22 +222,34 @@ Item {
                         root.loadCandidate(index + 1)
                     } else if (result.state === 3) {
                         root.bufferingEvents++
-                        if (root.bufferingEvents >= 2) {
+                        if (root.bufferingEvents >= 1) {
                             player.runJavaScript(
-                                "var q=window.mirrorQuality;var levels=['medium','small'];"
-                                + "var i=levels.indexOf(q);window.mirrorQuality=levels[Math.min(i+1,levels.length-1)];"
-                                + "window.mirrorCall && window.mirrorCall('setPlaybackQuality',window.mirrorQuality);"
-                                + "window.mirrorQuality"
+                                "window.mirrorQuality='small';"
+                                + "window.mirrorCall && window.mirrorCall('setPlaybackQuality','small');"
                             )
-                            root.bufferingEvents = 0
-                            console.info("YouTube buffering; reducing playback quality")
+                        }
+                        if (root.bufferingEvents >= 8) {
+                            console.warn("YouTube video", root.candidates[index].videoId,
+                                         "keeps buffering; trying the next result")
+                            root.loadCandidate(index + 1)
                         }
                     } else if (result.state === 1) {
                         root.bufferingEvents = 0
+                        if (root.lastPlaybackTime < 0 || result.time > root.lastPlaybackTime + 0.25) {
+                            root.stalledSeconds = 0
+                            root.lastPlaybackTime = result.time
+                        }
                     } else if (result.state === 0) {
                         root.close()
+                    } else if (result.ready && result.state !== -1) {
+                        root.stalledSeconds = 0
                     }
                 })
+            if (root.stalledSeconds >= 20) {
+                console.warn("YouTube video", root.candidates[index].videoId,
+                             "stalled; trying the next result")
+                root.loadCandidate(index + 1)
+            }
         }
     }
 

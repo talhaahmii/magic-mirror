@@ -11,9 +11,14 @@ SupplementaryGroups=audio
 RuntimeDirectory=magic-mirror
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
+StateDirectory=magic-mirror
+StateDirectoryMode=0700
+UMask=0077
 Environment=LANG=C.UTF-8
 Environment=PYTHONUNBUFFERED=1
 Environment=XDG_RUNTIME_DIR=/run/magic-mirror
+Environment=PULSE_SERVER=unix:/run/magic-mirror/pulse/native
+Environment=PULSE_LATENCY_MSEC=60
 ExecStart=/usr/bin/python3 /usr/bin/magic-mirror-voice --config /etc/magic-mirror/voice.json
 Restart=on-failure
 RestartSec=10
