@@ -3,10 +3,12 @@ import argparse
 import asyncio
 from contextlib import ExitStack
 from difflib import SequenceMatcher
+import io
 import json
 import math
 import re
 import socket
+import subprocess
 import sys
 import time
 import wave
@@ -439,11 +441,17 @@ class GeminiConversation:
 
     async def close(self):
         if self.turn_task is not None:
-            self.turn_task.cancel()
-            try:
-                await self.turn_task
-            except asyncio.CancelledError:
-                pass
+            if self.turn_task.done():
+                if not self.turn_task.cancelled():
+                    error = self.turn_task.exception()
+                    if error is not None:
+                        print(f"Gemini receive failed: {error}", file=sys.stderr, flush=True)
+            else:
+                self.turn_task.cancel()
+                try:
+                    await self.turn_task
+                except asyncio.CancelledError:
+                    pass
             self.turn_task = None
         if self.session_context is not None:
             await self.session_context.__aexit__(None, None, None)
@@ -505,13 +513,13 @@ class GeminiConversation:
                         if audio_callback is not None:
                             audio_callback(part.inline_data.data)
             if server_content.turn_complete:
-                break
+                return (
+                    "".join(transcript_parts).strip(),
+                    bytes(response_audio),
+                    tool_calls_executed,
+                )
 
-        return (
-            "".join(transcript_parts).strip(),
-            bytes(response_audio),
-            tool_calls_executed,
-        )
+        raise ConnectionError("Gemini disconnected before the turn completed")
 
     async def begin_turn(
         self,
@@ -526,7 +534,9 @@ class GeminiConversation:
             and time.monotonic() - self.connected_at >= max_age
         ):
             await self.close()
-        await self.connect()
+        await asyncio.wait_for(
+            self.connect(), timeout=float(self.config.get("geminiResponseTimeoutSeconds", 20))
+        )
         if self.session is None:
             raise RuntimeError("Gemini is unavailable because no API key is configured")
         if self.turn_task is not None:
@@ -542,20 +552,31 @@ class GeminiConversation:
     async def send_turn_audio(self, audio):
         if self.session is None or not audio:
             return
-        await self.session.send_realtime_input(
-            audio=types.Blob(
-                data=audio,
-                mime_type=f"audio/pcm;rate={self.config['sampleRate']}",
-            )
+        await asyncio.wait_for(
+            self.session.send_realtime_input(
+                audio=types.Blob(
+                    data=audio,
+                    mime_type=f"audio/pcm;rate={self.config['sampleRate']}",
+                )
+            ),
+            timeout=float(self.config.get("geminiResponseTimeoutSeconds", 20)),
         )
 
     async def finish_turn(self):
         if self.session is None or self.turn_task is None:
             raise RuntimeError("No Gemini turn is active")
-        await self.session.send_realtime_input(audio_stream_end=True)
-        turn_task = self.turn_task
+        timeout = float(self.config.get("geminiResponseTimeoutSeconds", 20))
+
+        async def finish():
+            await self.session.send_realtime_input(audio_stream_end=True)
+            return await self.turn_task
+
+        try:
+            result = await asyncio.wait_for(finish(), timeout=timeout)
+        except asyncio.TimeoutError as error:
+            raise TimeoutError(f"Gemini response timed out after {timeout:g} seconds") from error
         self.turn_task = None
-        return await turn_task
+        return result
 
     async def ask(
         self,
@@ -687,6 +708,34 @@ def play_audio(config, audio):
         device=config.get("outputDevice"),
         blocking=True,
     )
+
+
+def make_wake_acknowledgement():
+    result = subprocess.run(
+        ["espeak", "--stdout", "Yes?"],
+        check=True,
+        stdout=subprocess.PIPE,
+        timeout=10,
+    )
+    with wave.open(io.BytesIO(result.stdout), "rb") as wav_file:
+        if wav_file.getnchannels() != 1 or wav_file.getsampwidth() != 2:
+            raise ValueError("Unexpected wake acknowledgement audio format")
+        return wav_file.getframerate(), wav_file.readframes(wav_file.getnframes())
+
+
+def play_wake_acknowledgement(config, acknowledgement):
+    sample_rate, audio = acknowledgement
+    output_rate = int(config.get("outputSampleRate", config["playbackSampleRate"]))
+    samples = resample_audio(np.frombuffer(audio, dtype=np.int16), sample_rate, output_rate)
+    sd.play(samples, samplerate=output_rate, device=config.get("outputDevice"), blocking=True)
+
+
+def acknowledge_wake(config, bridge, stream, audio_reader, acknowledgement):
+    stream.abort()
+    bridge.notify({"action": "voice.transcript", "text": "Jarvis: Yes?"})
+    play_wake_acknowledgement(config, acknowledgement)
+    stream.start()
+    audio_reader.reset()
 
 
 def resolve_audio_device(selector, kind):
@@ -924,6 +973,7 @@ async def run(config):
     vad = VoiceActivityDetector(config)
     local_recognizer = LocalRecognizer(config)
     gemini = GeminiConversation(config)
+    wake_acknowledgement = make_wake_acknowledgement()
     if not local_recognizer.available and not gemini.available:
         raise RuntimeError("Neither a local speech model nor a Gemini API key is available")
     print(
@@ -966,6 +1016,10 @@ async def run(config):
                 )
                 local_play_fallback = None
                 try:
+                    if not is_follow_up:
+                        acknowledge_wake(config, bridge, stream, audio_reader, wake_acknowledgement)
+                        pre_roll = b""
+
                     def stream_transcript(kind, text):
                         speaker = "You" if kind == "input" else "Jarvis"
                         bridge.notify({

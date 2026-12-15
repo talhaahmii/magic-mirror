@@ -13,9 +13,18 @@ Item {
     property var candidates: []
     property int candidateIndex: -1
     property int requestSerial: 0
-    property int bufferingEvents: 0
     property int stalledSeconds: 0
     property real lastPlaybackTime: -1
+    property bool playbackStarted: false
+    property int stallReloads: 0
+
+    // The Pi 3 needs a long time to load the IFrame API and first frames, so a
+    // candidate is only skipped if it never starts within this window.
+    readonly property int startupTimeoutSeconds: 60
+    // After playback has started, a stall reloads the same video at its
+    // current position instead of switching to a different result.
+    readonly property int playingStallSeconds: 30
+    readonly property int maxStallReloads: 3
 
     // The IFrame player needs an HTTP Referer to identify the embedding app
     // (YouTube returns error 153 otherwise); loadHtml's base URL provides it.
@@ -54,6 +63,8 @@ Item {
         candidateIndex = -1
         stalledSeconds = 0
         lastPlaybackTime = -1
+        playbackStarted = false
+        stallReloads = 0
         statusText = qsTr("Finding %1...").arg(search)
         active = true
         player.url = "about:blank"
@@ -110,7 +121,8 @@ Item {
         request.send()
     }
 
-    function loadCandidate(index) {
+    function loadCandidate(index, startSeconds) {
+        const resumeAt = Math.max(0, Math.floor(startSeconds || 0))
         if (index >= candidates.length) {
             candidateIndex = -1
             statusText = qsTr("No playable video found for %1").arg(query)
@@ -118,10 +130,15 @@ Item {
             return
         }
 
+        if (index !== candidateIndex) {
+            playbackStarted = false
+            stallReloads = 0
+            lastPlaybackTime = -1
+        } else {
+            lastPlaybackTime = resumeAt - 1
+        }
         candidateIndex = index
-        bufferingEvents = 0
         stalledSeconds = 0
-        lastPlaybackTime = -1
         const candidate = candidates[index]
         statusText = candidate.title
         const html = '<!doctype html><html><head>'
@@ -137,7 +154,8 @@ Item {
             + 'window.mirrorCall("setVolume",ducked?15:100);};'
             + 'window.onYouTubeIframeAPIReady=function(){'
             + 'window.mirrorPlayer=new YT.Player("player",{videoId:' + JSON.stringify(candidate.videoId)
-            + ',playerVars:{autoplay:1,controls:1,playsinline:1,enablejsapi:1,rel:0,vq:"small",hl:"en",cc_lang_pref:"en",'
+            + ',playerVars:{autoplay:1,controls:1,playsinline:1,enablejsapi:1,rel:0,start:' + resumeAt
+            + ',hl:"en",cc_lang_pref:"en",'
             + 'origin:' + JSON.stringify(origin) + ',widget_referrer:' + JSON.stringify(origin + "/")
             + '},events:{onReady:function(event){window.mirrorPlayerReady=true;'
             + 'event.target.setVolume(window.mirrorDucked?15:100);'
@@ -180,6 +198,8 @@ Item {
         candidateIndex = -1
         stalledSeconds = 0
         lastPlaybackTime = -1
+        playbackStarted = false
+        stallReloads = 0
         player.url = "about:blank"
         active = false
     }
@@ -203,53 +223,74 @@ Item {
         running: root.active && root.candidateIndex >= 0
         onTriggered: {
             const index = root.candidateIndex
-            root.stalledSeconds++
             // Re-apply the duck state each tick: a duck/restore call made while
             // the page was still loading would otherwise be lost.
             player.runJavaScript(
                 "if (window.mirrorSetDucked && window.mirrorDucked !== " + root.ducked + ")"
                 + " window.mirrorSetDucked(" + root.ducked + ");"
                 + "({ state: window.mirrorPlaybackState, error: window.mirrorPlayerError,"
-                + " ready: window.mirrorPlayerReady,"
                 + " time: window.mirrorPlayer && window.mirrorPlayer.getCurrentTime"
                 + " ? window.mirrorPlayer.getCurrentTime() : -1 })",
                 function(result) {
                     if (!result || index !== root.candidateIndex)
                         return
+                    const videoId = root.candidates[index].videoId
+                    const time = Number(result.time) || 0
+
                     if (result.error && root.unplayableErrors.indexOf(result.error) >= 0) {
-                        console.warn("YouTube video", root.candidates[index].videoId,
-                                     "cannot be embedded, error", result.error)
-                        root.loadCandidate(index + 1)
-                    } else if (result.state === 3) {
-                        root.bufferingEvents++
-                        if (root.bufferingEvents >= 1) {
-                            player.runJavaScript(
-                                "window.mirrorQuality='small';"
-                                + "window.mirrorCall && window.mirrorCall('setPlaybackQuality','small');"
-                            )
-                        }
-                        if (root.bufferingEvents >= 8) {
-                            console.warn("YouTube video", root.candidates[index].videoId,
-                                         "keeps buffering; trying the next result")
+                        // Error 5 is a transient HTML5 decode error once a video has
+                        // played; reload it rather than abandoning a working video.
+                        if (root.playbackStarted && result.error === 5
+                                && root.stallReloads < root.maxStallReloads) {
+                            root.stallReloads++
+                            console.warn("YouTube video", videoId, "player error 5; reloading at", time)
+                            root.loadCandidate(index, root.lastPlaybackTime)
+                        } else {
+                            console.warn("YouTube video", videoId, "cannot be played, error", result.error)
                             root.loadCandidate(index + 1)
                         }
-                    } else if (result.state === 1) {
-                        root.bufferingEvents = 0
-                        if (root.lastPlaybackTime < 0 || result.time > root.lastPlaybackTime + 0.25) {
-                            root.stalledSeconds = 0
-                            root.lastPlaybackTime = result.time
-                        }
-                    } else if (result.state === 0) {
+                        return
+                    }
+                    if (result.state === 0) {
                         root.close()
-                    } else if (result.ready && result.state !== -1) {
+                        return
+                    }
+
+                    if (time > root.lastPlaybackTime + 0.1) {
+                        root.lastPlaybackTime = time
                         root.stalledSeconds = 0
+                        if (time >= 1)
+                            root.playbackStarted = true
+                        return
+                    }
+
+                    // Paused or cued by the user is not a stall.
+                    if (result.state === 2 || result.state === 5) {
+                        root.stalledSeconds = 0
+                        return
+                    }
+
+                    root.stalledSeconds++
+                    if (result.state === 3)
+                        player.runJavaScript(
+                            "window.mirrorCall && window.mirrorCall('setPlaybackQuality','small');")
+
+                    if (!root.playbackStarted) {
+                        if (root.stalledSeconds >= root.startupTimeoutSeconds) {
+                            console.warn("YouTube video", videoId, "did not start; trying the next result")
+                            root.loadCandidate(index + 1)
+                        }
+                    } else if (root.stalledSeconds >= root.playingStallSeconds) {
+                        if (root.stallReloads < root.maxStallReloads) {
+                            root.stallReloads++
+                            console.warn("YouTube video", videoId, "stalled; reloading at", root.lastPlaybackTime)
+                            root.loadCandidate(index, root.lastPlaybackTime)
+                        } else {
+                            root.stalledSeconds = 0
+                            root.statusText = qsTr("%1 (network too slow)").arg(root.candidates[index].title)
+                        }
                     }
                 })
-            if (root.stalledSeconds >= 20) {
-                console.warn("YouTube video", root.candidates[index].videoId,
-                             "stalled; trying the next result")
-                root.loadCandidate(index + 1)
-            }
         }
     }
 

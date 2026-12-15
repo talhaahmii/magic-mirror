@@ -92,9 +92,7 @@ void VoiceBridge::processLine(const QByteArray &line)
     } else if (action == QStringLiteral("voice.error")) {
         const QString error = message.value(QStringLiteral("message")).toString();
         setStatus(QStringLiteral("Voice error"));
-        // Show the reason briefly unless it would hide what the user said.
-        if (m_transcript.isEmpty())
-            setTranscript(error);
+        setTranscript(error);
         qCWarning(lcVoice) << error;
     } else if (!action.isEmpty()) {
         emit commandReceived(action, message.value(QStringLiteral("query")).toString());

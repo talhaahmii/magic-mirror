@@ -192,5 +192,67 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(bridge.messages)
 
 
+class ConversationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unfinished_gemini_turn_times_out_and_can_be_closed(self):
+        class Session:
+            async def send_realtime_input(self, **_kwargs):
+                pass
+
+            async def receive(self):
+                await asyncio.Event().wait()
+                yield None
+
+        conversation = voice.GeminiConversation({
+            "geminiApiKeyFile": "",
+            "geminiResponseTimeoutSeconds": 0.01,
+        })
+        conversation.session = Session()
+        conversation.turn_task = asyncio.create_task(
+            conversation._receive_turn(None, None, None)
+        )
+
+        with self.assertRaisesRegex(TimeoutError, "Gemini.*timed out"):
+            await conversation.finish_turn()
+        await conversation.close()
+        self.assertIsNone(conversation.turn_task)
+
+    async def test_incomplete_gemini_turn_is_an_error(self):
+        class Session:
+            async def receive(self):
+                if False:
+                    yield None
+
+        conversation = voice.GeminiConversation({"geminiApiKeyFile": ""})
+        conversation.session = Session()
+        with self.assertRaisesRegex(ConnectionError, "turn completed"):
+            await conversation._receive_turn(None, None, None)
+
+    async def test_close_cleans_up_failed_receive_task(self):
+        async def fail():
+            raise ConnectionError("disconnected")
+
+        conversation = voice.GeminiConversation({"geminiApiKeyFile": ""})
+        conversation.turn_task = asyncio.create_task(fail())
+        await asyncio.sleep(0)
+        await conversation.close()
+        self.assertIsNone(conversation.turn_task)
+
+
+class WakeAcknowledgementTests(unittest.TestCase):
+    def test_acknowledgement_precedes_fresh_capture(self):
+        events = []
+        stream = mock.Mock()
+        reader = mock.Mock()
+        bridge = mock.Mock()
+        stream.abort.side_effect = lambda: events.append("stop")
+        stream.start.side_effect = lambda: events.append("start")
+        reader.reset.side_effect = lambda: events.append("reset")
+        bridge.notify.side_effect = lambda message: events.append(message["text"])
+        with mock.patch.object(voice, "play_wake_acknowledgement",
+                               side_effect=lambda *_: events.append("speak")):
+            voice.acknowledge_wake({}, bridge, stream, reader, b"audio")
+        self.assertEqual(events, ["stop", "Jarvis: Yes?", "speak", "start", "reset"])
+
+
 if __name__ == "__main__":
     unittest.main()

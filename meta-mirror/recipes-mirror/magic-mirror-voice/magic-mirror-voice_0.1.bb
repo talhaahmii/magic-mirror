@@ -28,6 +28,7 @@ RDEPENDS:${PN} += " \
     openwakeword-models \
     vosk-model-small-en-us \
     alsa-utils \
+    espeak \
     portaudio-v19 \
 "
 

@@ -405,7 +405,8 @@ regenerate it with `./scripts/init-build.sh --force` (the old file is kept as `l
 
 Voice control is optional and uses a USB microphone plus the Pi's configured audio output. The
 pretrained local wake model is currently **Hey Jarvis**. Microphone audio is processed locally until
-the wake word is detected; the following utterance is sent to the Gemini Live API. Gemini provides
+the wake word is detected. Jarvis says "Yes?" before listening for a command; wait for this
+acknowledgement before speaking. Conversational utterances are sent to the Gemini Live API. Gemini provides
 the conversational response and is not the same service as Google Assistant on a phone.
 
 1. Connect the USB microphone, reboot, and check it with `arecord -l` and `aplay -l`.
@@ -448,12 +449,15 @@ systemctl start magic-mirror-voice
 Supported commands include `play <title>` / `play <title> on YouTube`, `pause` / `pause video`,
 `resume` / `play video`, `close video` / `stop video`, `show weather`, and `hide weather`. Fillers
 such as "please" or "can you" are ignored, and the wake word is removed even when it is misheard
-(for example "hey travis"). A command can follow the wake word in the same breath. These commands
+(for example "hey travis"). Speak commands after the wake acknowledgement. These commands
 are handled locally when Vosk recognizes them; other utterances use Gemini. If an embedded video is
-blocked by its owner or remains stalled for 20 seconds, the player automatically tries the next
-search result. A successful Gemini answer opens a five-second follow-up window, so
+blocked by its owner or does not start within 60 seconds, the player automatically tries the next
+search result. A video that stalls after it has started is reloaded at its current position instead
+of being replaced. A successful Gemini answer opens a three-second follow-up window by default, so
 another utterance can continue the session without repeating the wake word. Check voice logs with
 `journalctl -u magic-mirror-voice -f`. Protect the API key; anyone with it can consume your quota.
+Gemini requests time out after `geminiResponseTimeoutSeconds` (20 seconds by default); errors are
+shown on the mirror and the service returns to listening for the wake word.
 
 Song titles are open vocabulary, and the small offline Vosk model often mishears them. When a
 Gemini key is configured, play requests are sent to Gemini (`preferGeminiForPlay`), whose
